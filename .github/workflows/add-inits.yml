@@ -8,6 +8,7 @@ name: "Boards: propose new packages"
 
 on:
   schedule:
+    # nixkeeper's start-runs starts it at 06:15; this is the fallback.
     - cron: '47 6 * * *'
   workflow_dispatch:
     inputs:

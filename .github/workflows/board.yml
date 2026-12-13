@@ -8,7 +8,9 @@ name: "Boards: sync"
 
 on:
   schedule:
-    - cron: '27 * * * *'  # hourly, after the PR digest's run
+    # nixkeeper's start-runs starts it every hour at :15 (GitHub's schedule
+    # comes late when it's busy); this is the fallback.
+    - cron: '27 * * * *'
   workflow_dispatch:
     inputs:
       apply:
