@@ -52,6 +52,12 @@ class Columns(unittest.TestCase):
     def test_first_column(self):
         self.assertEqual(sync.first_column(self.content()), "backlog")
         self.assertEqual(sync.first_column(self.content(draft=True)), "drafts")
+        self.assertEqual(
+            sync.first_column(
+                self.content(draft=True, reviews=[("x", "2026-12-01T00:00:00Z")])
+            ),
+            "drafts",
+        )
         self.assertEqual(sync.first_column(self.content(author="r-ryantm")), "bot")
         self.assertEqual(
             sync.first_column(self.content(reviews=[("x", "2026-12-01T00:00:00Z")])),
@@ -202,6 +208,7 @@ class Moving(unittest.TestCase):
             item(pr(4, reviews=[("x", self.LATER)], state="CLOSED")),
             item(pr(5, reviews=[("x", self.LATER)]), archived=True),
             item(issue(6)),
+            item(pr(7, draft=True, reviews=[("x", self.LATER)]), C.drafts),
         )
         self.assertEqual(moved, {})
 

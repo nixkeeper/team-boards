@@ -7,12 +7,14 @@ A treewide PR touching a few of them as well isn't. An issue is the
 team's when its title names one: "foo: crashes on start", or nixpkgs'
 templates, "Build failure: foo", "Update request: foo 1.0 → 1.1".
 
-A new PR goes in the column its reviews say (below), or else Drafts, the
-update bot's column or Backlog; a new issue in Issues. An open PR on the
+A new draft PR goes in Drafts; another new PR in the column its reviews
+say (below), or else the update bot's column or Backlog; a new issue in
+Issues. An open PR on the
 board moves on when it gets a review (In review), an approvals label
 (Approvals) or a package maintainer's approval (Approved by maintainer):
 forward only, and only when that came after the item was last changed, so
-moving it back by hand sticks. Done and Issues are never moved from.
+moving it back by hand sticks. Drafts aren't moved, and nothing is moved
+out of Done or Issues.
 """
 
 import re
@@ -86,10 +88,10 @@ def first_column(found):
     """Return the column a PR or issue goes in when added (a Columns key)."""
     if found["kind"] == "issue":
         return "issues"
-    if review := review_column(found):
-        return review[0]
     if found["draft"]:
         return "drafts"
+    if review := review_column(found):
+        return review[0]
     return "bot" if found["author"] == config.BOT else "backlog"
 
 
@@ -97,9 +99,10 @@ def move_to(item, columns, backfill=False):
     """Return the column an open PR on the board moves to (a key), or None.
 
     Forward only, and only when what moves it came after the item was last
-    changed (unless backfill): a PR moved back by hand stays there.
+    changed (unless backfill): a PR moved back by hand stays there. A draft
+    stays where it is: it isn't ready for review yet.
     """
-    if item["kind"] != "pr" or not item["open"] or item["archived"]:
+    if item["kind"] != "pr" or not item["open"] or item["archived"] or item["draft"]:
         return None
     if item["status"] in (columns.done, columns.issues):
         return None

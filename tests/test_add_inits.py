@@ -6,6 +6,9 @@ from tests.fakes import FakeGitHub, pr
 from tests.fakes import item as board_item
 
 TEAM = config.TEAMS["gaming"]
+LIST_WITH_SET = (
+    '[\n  # keep-sorted start\n  "obs-studio-plugins.wlrobs"\n  # keep-sorted end\n]\n'
+)
 DONE = TEAM.columns.done
 
 
@@ -119,3 +122,11 @@ class AddInits(unittest.TestCase):
             c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")
         )
         self.assertEqual(opened[2]["head"], "nixkeeper:team-boards/gaming")
+
+    def test_a_package_in_one_of_the_lists_sets(self):
+        github = FakeGitHub(
+            items=[item(1, "obs-aitum-stream-suite: init at 1.2.6", DONE, merged=True)],
+            text=LIST_WITH_SET,
+        )
+        found = run_it(github, present=["obs-studio-plugins.obs-aitum-stream-suite"])
+        self.assertEqual(found, {"obs-studio-plugins.obs-aitum-stream-suite": 1})

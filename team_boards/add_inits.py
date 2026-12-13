@@ -187,6 +187,30 @@ def publish(github, place, team, found, open_pr):
     return pr["number"]
 
 
+def in_sets(found, listed, exists):
+    """Return found, with each name the channel lacks at the top level
+    replaced by the same name in one of the list's package sets
+    (obs-aitum-stream-suite: obs-studio-plugins.obs-aitum-stream-suite),
+    when the channel has it there and the list doesn't yet.
+
+    Args:
+        found: {name: init PR number}.
+        listed: The list's attributes.
+        exists: Which of some names the channel has.
+    """
+    sets = sorted({a.rsplit(".", 1)[0] for a in listed if "." in a})
+    lowered = {a.lower() for a in listed}
+    missing = {a for a in found if "." not in a} - exists(set(found))
+    nested = {f"{s}.{a}": a for a in missing for s in sets}
+    present = exists(set(nested))
+    result = dict(found)
+    for full in sorted(present):
+        short = nested[full]
+        if short in result and full.lower() not in lowered:
+            result[full] = result.pop(short)
+    return result
+
+
 def run(github, team, apply=False, exists=in_channel, log=print):
     """Propose the board's merged init PRs' packages for the team's list.
 
@@ -213,6 +237,7 @@ def run(github, team, apply=False, exists=in_channel, log=print):
     place = where(github)
     open_pr, rejected = proposals(github, place[1], team)
     found = {a: n for a, n in found.items() if a not in rejected}
+    found = in_sets(found, listed, exists)
     present = exists(set(found))
     waiting = sorted(set(found) - present)
     found = {a: n for a, n in found.items() if a in present}
