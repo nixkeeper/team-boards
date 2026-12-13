@@ -7,9 +7,10 @@ A treewide PR touching a few of them as well isn't. An issue is the
 team's when its title names one: "foo: crashes on start", or nixpkgs'
 templates, "Build failure: foo", "Update request: foo 1.0 → 1.1".
 
-A new draft PR goes in Drafts; another new PR in the column its reviews
-say (below), or else the update bot's column or Backlog; a new issue in
-Issues. An open PR on the
+A new PR or issue with no comment, review or commit for a year goes in
+Legacy Backlog. Otherwise a new draft PR goes in Drafts; another new PR
+in the column its reviews say (below), or else the update bot's column or
+Backlog; a new issue in Issues. An open PR on the
 board moves on when it gets a review (In review), an approvals label
 (Approvals) or a package maintainer's approval (Approved by maintainer):
 forward only, and only when that came after the item was last changed, so
@@ -28,6 +29,11 @@ TEMPLATE = re.compile(
     r"|broken package|regression)\s*:\s*([\w.+-]+)",
     re.IGNORECASE,
 )
+# A card changed within this long of being added was only being placed.
+UNTOUCHED = timedelta(minutes=10)
+# team-boards' first run that changed a board: the same account's cards
+# from before were added by hand.
+FIRST_RUN = "2026-12-13T11:00:00Z"
 # The columns a review moves a PR to, in order.
 RANK = {"reviewed": 1, "approvals": 2, "maintainer": 3}
 
@@ -84,8 +90,20 @@ def review_column(pr):
     return None
 
 
-def first_column(found):
-    """Return the column a PR or issue goes in when added (a Columns key)."""
+def stale(found, now):
+    """Return whether a PR or issue has had no activity for LEGACY_AFTER_DAYS."""
+    last = datetime.fromisoformat(found["active"].replace("Z", "+00:00"))
+    return now - last > timedelta(days=config.LEGACY_AFTER_DAYS)
+
+
+def first_column(found, now=None):
+    """Return the column a PR or issue goes in when added (a Columns key).
+
+    Args:
+        now: When it's added; without it, never Legacy Backlog.
+    """
+    if now and stale(found, now):
+        return "legacy"
     if found["kind"] == "issue":
         return "issues"
     if found["draft"]:
@@ -118,6 +136,24 @@ def move_to(item, columns, backfill=False):
     return key
 
 
+def relegate(item, columns, login, now):
+    """Return whether a card goes to Legacy Backlog as if it were added now.
+
+    Only cards login added since FIRST_RUN that nobody changed since
+    (updated within UNTOUCHED of being added), still open and outside Done
+    and Legacy Backlog: the team's own cards stay where it put them.
+    """
+    if item["creator"] != login or item["created"] < FIRST_RUN:
+        return False
+    if not item["open"] or item["archived"]:
+        return False
+    if item["status"] in (columns.done, columns.legacy):
+        return False
+    added = datetime.fromisoformat(item["created"].replace("Z", "+00:00"))
+    updated = datetime.fromisoformat(item["updated"].replace("Z", "+00:00"))
+    return updated - added <= UNTOUCHED and stale(item, now)
+
+
 def options(team, field):
     """Return the Status field's id and its option ids by Columns key.
 
@@ -133,12 +169,17 @@ def options(team, field):
     return field_id, found
 
 
-def run(github, team, apply=False, now=None, backfill=False, log=print):
+def run(
+    github, team, apply=False, now=None, backfill=False, relegate_old=False, log=print
+):
     """Add the team's PRs and issues to its board, and move reviewed PRs on.
 
     Args:
         apply: Make the changes; otherwise only say them.
         backfill: Move PRs whatever the time of their review (a first run).
+        relegate_old: Also move the cards this token's account added, and
+            nobody changed since, to Legacy Backlog when they'd go there
+            now (once, after the rule was added).
 
     Returns:
         ({number: column key}: added, {number: column key}: moved).
@@ -170,15 +211,19 @@ def run(github, team, apply=False, now=None, backfill=False, log=print):
     )
     added = {}
     for n in chosen:
-        key = first_column(ready[n])
+        key = first_column(ready[n], now)
         added[n] = key
         log(f"  + #{n} {ready[n]['title']} → {getattr(team.columns, key)}")
         if apply:
             item = board.add(github, project, ready[n]["id"])
             board.set_status(github, project, item, field, column[key])
     moved = {}
+    login = github.rest("GET", "/user")["login"] if relegate_old else None
     for item in found["items"]:
-        key = move_to(item, team.columns, backfill)
+        if relegate_old and relegate(item, team.columns, login, now):
+            key = "legacy"
+        else:
+            key = move_to(item, team.columns, backfill)
         if not key:
             continue
         moved[item["number"]] = key

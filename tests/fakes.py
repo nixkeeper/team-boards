@@ -20,12 +20,22 @@ COLUMNS = {name: f"OPT_{key}" for key, name in vars(config.Columns()).items()}
 
 def pr(n, title="wesnoth: 1 -> 2", **kw):
     """Return a PR as GraphQL gives it (kw: state, merged, draft, author,
-    labels, labeled {label: when}, reviews [(login, when)])."""
+    labels, labeled {label: when}, reviews [(login, when)], created,
+    commented, committed)."""
     return {
         "__typename": "PullRequest",
         "id": f"PR_{n}",
         "number": n,
         "title": title,
+        "createdAt": kw.get("created", "2026-11-01T00:00:00Z"),
+        "comments": {
+            "nodes": [{"createdAt": kw["commented"]}] if "commented" in kw else []
+        },
+        "commits": {
+            "nodes": [{"commit": {"committedDate": kw["committed"]}}]
+            if "committed" in kw
+            else []
+        },
         "prState": kw.get("state", "OPEN"),
         "merged": kw.get("merged", False),
         "isDraft": kw.get("draft", False),
@@ -47,7 +57,13 @@ def pr(n, title="wesnoth: 1 -> 2", **kw):
     }
 
 
-def issue(n, title="wesnoth: crashes", state="OPEN"):
+def issue(
+    n,
+    title="wesnoth: crashes",
+    state="OPEN",
+    created="2026-11-01T00:00:00Z",
+    commented=None,
+):
     """Return an issue as GraphQL gives it."""
     return {
         "__typename": "Issue",
@@ -55,16 +71,27 @@ def issue(n, title="wesnoth: crashes", state="OPEN"):
         "number": n,
         "title": title,
         "issueState": state,
+        "createdAt": created,
+        "comments": {"nodes": [{"createdAt": commented}] if commented else []},
         "repository": {"nameWithOwner": "NixOS/nixpkgs"},
     }
 
 
-def item(content, status="📋 Backlog", updated="2026-12-01T00:00:00Z", archived=False):
+def item(
+    content,
+    status="📋 Backlog",
+    updated="2026-12-01T00:00:00Z",
+    archived=False,
+    created="2026-12-01T00:00:00Z",
+    creator="someone",
+):
     """Return a board item as GraphQL gives it."""
     return {
         "id": f"ITEM_{content['number']}",
         "isArchived": archived,
         "updatedAt": updated,
+        "createdAt": created,
+        "creator": {"login": creator},
         "status": {"name": status} if status else None,
         "content": content,
     }

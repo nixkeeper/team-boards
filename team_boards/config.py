@@ -85,6 +85,9 @@ MAINTAINER_LABEL = "12.approved-by: package-maintainer"
 # The most PRs and issues added to a board in one run, so a first run (or a sudden
 # change in the list) fills it over a few hours instead of at once.
 MAX_ADDS = 50
+# A PR or issue with no comment, review or commit for this long goes in
+# Legacy Backlog when it's added.
+LEGACY_AFTER_DAYS = 365
 # nixkeeper's flake.lock on main: an init PR's attribute must be in the
 # nixpkgs it pins before it's proposed, since nixkeeper's CI checks the lists
 # against that nixpkgs.

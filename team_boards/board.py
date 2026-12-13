@@ -5,17 +5,21 @@ Its columns are its Status field's options.
 
 from .config import NIXPKGS
 
-# What the board needs to know of a PR or an issue: whether it's open, and
-# for a PR, what places it in a column (draft, author, labels, reviews and
-# when each label was added).
+# What the board needs to know of a PR or an issue: whether it's open, when
+# it was last active (opened, commented on, reviewed, pushed to), and for a
+# PR, what places it in a column (draft, author, labels, reviews and when
+# each label was added).
 CONTENT = """
   __typename
   ... on Issue {
-    id number title issueState: state
+    id number title issueState: state createdAt
+    comments(last: 1) { nodes { createdAt } }
     repository { nameWithOwner }
   }
   ... on PullRequest {
-    id number title prState: state merged isDraft
+    id number title prState: state merged isDraft createdAt
+    comments(last: 1) { nodes { createdAt } }
+    commits(last: 1) { nodes { commit { committedDate } } }
     repository { nameWithOwner }
     author { login }
     labels(first: 50) { nodes { name } }
@@ -37,7 +41,7 @@ query($org: String!, $number: Int!, $after: String) {{
       items(first: 50, after: $after) {{
         pageInfo {{ hasNextPage endCursor }}
         nodes {{
-          id isArchived updatedAt
+          id isArchived updatedAt createdAt creator {{ login }}
           status: fieldValueByName(name: "Status") {{
             ... on ProjectV2ItemFieldSingleSelectValue {{ name }}
           }}
@@ -93,14 +97,28 @@ def state(node):
     return node.get("prState") or node.get("issueState")
 
 
+def active(node):
+    """Return when a PR or issue was last active: opened, commented on,
+    reviewed or pushed to. Not its updatedAt: adding it to a board counts
+    as an update."""
+    times = [node["createdAt"]]
+    times += [c["createdAt"] for c in (node.get("comments") or {}).get("nodes", [])]
+    for r in (node.get("reviews") or {}).get("nodes", []):
+        if r.get("submittedAt"):
+            times.append(r["submittedAt"])
+    for c in (node.get("commits") or {}).get("nodes", []):
+        times.append(c["commit"]["committedDate"])
+    return max(times)
+
+
 def content(node):
     """Return a PR or issue as the board's code uses it, from GraphQL.
 
     Returns:
-        {"kind": "pr" or "issue", "id", "number", "title", "open", and for
-        a PR: "merged", "draft", "author", "labels", "labeled" ({label:
-        when last added}), "reviewed" ([when each review by someone other
-        than its author was sent])}.
+        {"kind": "pr" or "issue", "id", "number", "title", "open", "active"
+        (active()), and for a PR: "merged", "draft", "author", "labels",
+        "labeled" ({label: when last added}), "reviewed" ([when each review
+        by someone other than its author was sent])}.
     """
     found = {
         "kind": "pr" if node["__typename"] == "PullRequest" else "issue",
@@ -108,6 +126,7 @@ def content(node):
         "number": node["number"],
         "title": node["title"],
         "open": state(node) == "OPEN",
+        "active": active(node),
     }
     if found["kind"] == "pr":
         author = (node.get("author") or {}).get("login")
@@ -139,7 +158,8 @@ def items(github, team):
     Returns:
         {"id": the board's node id, "status": (the Status field's id,
         {column: option id}), "items": [{"item": its id, "archived",
-        "updated", "status", **content()}]: its nixpkgs PRs and issues}.
+        "updated", "created", "creator", "status", **content()}]: its
+        nixpkgs PRs and issues}.
     """
     found, after = [], None
     while True:
@@ -160,6 +180,8 @@ def items(github, team):
                     "item": node["id"],
                     "archived": node["isArchived"],
                     "updated": node["updatedAt"],
+                    "created": node["createdAt"],
+                    "creator": (node.get("creator") or {}).get("login"),
                     "status": (node.get("status") or {}).get("name"),
                     **content(c),
                 }

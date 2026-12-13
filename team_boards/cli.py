@@ -23,6 +23,12 @@ def main(argv=None):
         action="store_true",
         help="board: move PRs whatever the time of their reviews (a first run)",
     )
+    parser.add_argument(
+        "--relegate",
+        action="store_true",
+        help="board: move the cards this account added, unchanged since, to "
+        "Legacy Backlog when they've been inactive for a year (once)",
+    )
     args = parser.parse_args(argv)
     token = os.environ.get(config.TOKEN_VARIABLE)
     if not token:
@@ -31,7 +37,11 @@ def main(argv=None):
     failed = False
     for name in args.team or sorted(config.TEAMS):
         try:
-            options = {"backfill": True} if args.backfill else {}
+            options = {}
+            if args.backfill:
+                options["backfill"] = True
+            if args.relegate:
+                options["relegate_old"] = True
             COMMANDS[args.command](
                 github, config.TEAMS[name], apply=args.apply, **options
             )

@@ -13,9 +13,15 @@ def digest_pr(n, title, packages=()):
     return {"n": n, "title": title, "packages": list(packages)}
 
 
-def run_it(github, apply=True, backfill=False):
+def run_it(github, apply=True, backfill=False, relegate_old=False):
     return sync.run(
-        github, TEAM, apply=apply, now=NOW, backfill=backfill, log=lambda *_: None
+        github,
+        TEAM,
+        apply=apply,
+        now=NOW,
+        backfill=backfill,
+        relegate_old=relegate_old,
+        log=lambda *_: None,
     )
 
 
@@ -228,3 +234,101 @@ class Moving(unittest.TestCase):
     def test_backfill_moves_it_anyway(self):
         moved, _ = self.moved(item(pr(1, reviews=[("x", self.EARLIER)])), backfill=True)
         self.assertEqual(moved, {1: "reviewed"})
+
+
+OLD = "2025-11-01T00:00:00Z"  # over a year before NOW
+RECENT = "2026-06-01T00:00:00Z"
+
+
+class Legacy(unittest.TestCase):
+    def test_old_ones_are_added_to_legacy(self):
+        github = FakeGitHub(
+            prs=[digest_pr(n, "wesnoth: x") for n in (1, 2, 3, 4)],
+            issues=[{"n": 5, "title": "wesnoth: crashes"}],
+            nodes={
+                1: on_boards(pr(1, created=OLD, draft=True)),
+                2: on_boards(pr(2, created=OLD, commented=RECENT)),
+                3: on_boards(pr(3, created=OLD, committed=RECENT)),
+                4: on_boards(pr(4, created=OLD, reviews=[("x", RECENT)])),
+                5: on_boards(issue(5, created=OLD)),
+            },
+        )
+        added, _ = run_it(github)
+        self.assertEqual(
+            added,
+            {1: "legacy", 2: "backlog", 3: "backlog", 4: "reviewed", 5: "legacy"},
+        )
+        self.assertIn(("NEW_I_5", COLUMNS[C.legacy]), github.statuses)
+
+    def relegated(self, *items):
+        github = FakeGitHub(items=items)
+        return run_it(github, relegate_old=True)[1]
+
+    def test_relegates_its_own_unchanged_old_cards(self):
+        placed = {"created": "2026-12-13T11:30:00Z", "creator": "bot"}
+        moved = self.relegated(
+            item(
+                issue(1, created=OLD),
+                C.issues,
+                updated="2026-12-13T11:30:01Z",
+                **placed,
+            ),
+            item(
+                pr(2, created=OLD, draft=True),
+                C.drafts,
+                updated="2026-12-13T11:30:01Z",
+                **placed,
+            ),
+            # Recent, someone else's, moved since, done, legacy already, closed.
+            item(
+                issue(3, created=RECENT),
+                C.issues,
+                updated="2026-12-13T11:30:01Z",
+                **placed,
+            ),
+            item(
+                issue(4, created=OLD),
+                C.issues,
+                updated="2026-12-13T11:30:01Z",
+                created="2026-12-13T11:30:00Z",
+            ),
+            item(
+                issue(5, created=OLD),
+                C.issues,
+                updated="2026-12-13T12:00:00Z",
+                **placed,
+            ),
+            item(pr(6, created=OLD), C.done, updated="2026-12-13T11:30:01Z", **placed),
+            item(
+                pr(7, created=OLD), C.legacy, updated="2026-12-13T11:30:01Z", **placed
+            ),
+            item(
+                issue(8, created=OLD, state="CLOSED"),
+                C.issues,
+                updated="2026-12-13T11:30:01Z",
+                **placed,
+            ),
+            # Added by hand, before team-boards' first run.
+            item(
+                issue(9, created=OLD),
+                C.issues,
+                updated="2026-12-01T09:00:01Z",
+                created="2026-12-01T09:00:00Z",
+                creator="bot",
+            ),
+        )
+        self.assertEqual(moved, {1: "legacy", 2: "legacy"})
+
+    def test_only_when_asked(self):
+        github = FakeGitHub(
+            items=[
+                item(
+                    issue(1, created=OLD),
+                    C.issues,
+                    updated="2026-12-13T11:30:01Z",
+                    created="2026-12-13T11:30:00Z",
+                    creator="bot",
+                )
+            ]
+        )
+        self.assertEqual(run_it(github)[1], {})

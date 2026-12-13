@@ -18,6 +18,8 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   - **adds the team's open issues** to Issues: those whose title names a
     package on the list (`foo: crashes on start`, `Build failure: foo`,
     `Update request: foo 1.0 → 1.1`);
+  - **puts old ones in 📜 Legacy Backlog:** a PR or issue with no comment,
+    review or commit for a year goes there instead when it's added;
   - **moves reviewed PRs on:** 👀 In review once someone other than its
     author reviews it, 👍 Approvals once nixpkgs labels its approvals
     (`12.approvals: 1`), ☑️ Approved by maintainer once a package maintainer
@@ -53,6 +55,9 @@ BOARD_TOKEN=... nix run . -- add-inits
 
 On its first run, `board --backfill` moves the PRs already on the board
 whatever the time of their reviews (the workflow's "backfill" input).
+`board --relegate` moves the cards this account added, and nobody changed
+since, to 📜 Legacy Backlog when they've had no activity for a year (the
+"relegate" input): once, for the cards added before that rule.
 
 ## Setup
 

@@ -21,6 +21,10 @@ on:
         description: "Move PRs whatever the time of their reviews (a first run)"
         type: boolean
         default: false
+      relegate:
+        description: "Move this account's unchanged cards inactive for a year to Legacy Backlog (once)"
+        type: boolean
+        default: false
 
 concurrency:
   group: board
@@ -44,8 +48,10 @@ jobs:
           BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
           APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
           BACKFILL: ${{ inputs.backfill || false }}
+          RELEGATE: ${{ inputs.relegate || false }}
         run: |
           set --
           if [ "$APPLY" = true ]; then set -- "$@" --apply; fi
           if [ "$BACKFILL" = true ]; then set -- "$@" --backfill; fi
+          if [ "$RELEGATE" = true ]; then set -- "$@" --relegate; fi
           python3 -m team_boards board "$@"
