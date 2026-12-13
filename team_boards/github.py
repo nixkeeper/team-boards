@@ -11,6 +11,9 @@ USER_AGENT = "nixkeeper-team-boards (+https://github.com/nixkeeper/team-boards)"
 TIMEOUT = 60
 # Tries for a request GitHub answers with a server error.
 TRIES = 3
+# How GitHub's GraphQL API says it failed on its side, in a 200 answer:
+# "Something went wrong while executing your query on <time>. ...".
+TRANSIENT = "Something went wrong while executing your query"
 
 
 class Unavailable(Exception):
@@ -91,13 +94,21 @@ class GitHub:
     def graphql(self, query, variables=None):
         """Run a GraphQL query or mutation and return its data.
 
+        An answer with only GitHub's own failures is tried again, up to TRIES
+        times: the board's mutations (adding an item, setting its Status)
+        give the same result when repeated.
+
         Raises:
             Unavailable: It failed, or GitHub answered with errors.
         """
-        answer = self._request(
-            "POST", API + "/graphql", {"query": query, "variables": variables or {}}
-        )
-        if answer.get("errors"):
-            messages = "; ".join(e.get("message", "?") for e in answer["errors"])
-            raise Unavailable(f"GraphQL: {messages}")
-        return answer["data"]
+        body = {"query": query, "variables": variables or {}}
+        for attempt in range(1, TRIES + 1):
+            answer = self._request("POST", API + "/graphql", body)
+            errors = answer.get("errors")
+            if not errors:
+                return answer["data"]
+            messages = "; ".join(e.get("message", "?") for e in errors)
+            transient = all(TRANSIENT in e.get("message", "") for e in errors)
+            if not transient or attempt == TRIES:
+                raise Unavailable(f"GraphQL: {messages}")
+            self.sleep(10 * attempt)
