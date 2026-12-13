@@ -3,7 +3,8 @@
 The board's Done column has the team's merged PRs. Those titled
 "foo: init at 1.0" add a package; once nixos-unstable has it (nixkeeper's
 sync checks the lists against that channel), it's proposed for the list in
-one PR to nixkeeper, opened from the token's fork of it. A person merges
+one PR to nixkeeper, from the token's fork of it (or a branch of nixkeeper
+itself, when the token's account has no fork). A person merges
 it, or closes it: the attributes of a PR closed without merging aren't
 proposed again. The team's ignored attributes never are.
 """
@@ -57,17 +58,36 @@ def in_channel(names):
 
 
 def branch(team):
-    """Return the fork's branch for a team's proposals."""
+    """Return the branch for a team's proposals."""
     return f"team-boards/{team.list}"
 
 
-def proposals(github, login, team):
-    """Return the bot's PRs to nixkeeper for a team, open and closed.
+def where(github):
+    """Return the repository the proposals' branch goes to, and its owner.
+
+    That's the token's account's fork of nixkeeper, or nixkeeper itself when
+    it has none (its maintainer's token can write there).
+    """
+    login = github.rest("GET", "/user")["login"]
+    name = config.NIXKEEPER.split("/")[1]
+    try:
+        fork = github.rest("GET", f"/repos/{login}/{name}")
+    except Unavailable as e:
+        if e.code != 404:
+            raise
+        fork = None
+    if fork and (fork.get("parent") or {}).get("full_name") == config.NIXKEEPER:
+        return fork["full_name"], login
+    return config.NIXKEEPER, config.NIXKEEPER.split("/")[0]
+
+
+def proposals(github, owner, team):
+    """Return the proposals' PRs to nixkeeper for a team, open and closed.
 
     Returns:
         (the open one or None, the attributes of those closed unmerged).
     """
-    head = f"{login}:{branch(team)}"
+    head = f"{owner}:{branch(team)}"
     pulls = github.rest("GET", f"/repos/{config.NIXKEEPER}/pulls?head={head}&state=all")
     open_pr, rejected = None, set()
     for pr in pulls:
@@ -104,13 +124,18 @@ def describe(team, found):
     return title, "\n".join(lines)
 
 
-def publish(github, login, team, found, open_pr):
-    """Open or update the proposal: the fork's branch, then the PR."""
-    fork = f"{login}/{config.NIXKEEPER.split('/')[1]}"
+def publish(github, place, team, found, open_pr):
+    """Open or update the proposal: its branch, then the PR.
+
+    Args:
+        place: (the branch's repository, its owner), from where().
+    """
+    fork, owner = place
     name = branch(team)
     path = FILE.format(team.list)
-    # The fork's main, up to date; the branch, made again from it.
-    github.rest("POST", f"/repos/{fork}/merge-upstream", {"branch": "main"})
+    # Its main (a fork's, brought up to date); the branch, made again from it.
+    if fork != config.NIXKEEPER:
+        github.rest("POST", f"/repos/{fork}/merge-upstream", {"branch": "main"})
     main = github.rest("GET", f"/repos/{fork}/git/ref/heads/main")["object"]["sha"]
     try:
         github.rest("GET", f"/repos/{fork}/git/ref/heads/{name}")
@@ -154,7 +179,7 @@ def publish(github, login, team, found, open_pr):
         {
             "title": title,
             "body": body,
-            "head": f"{login}:{name}",
+            "head": f"{owner}:{name}",
             "base": "main",
             "maintainer_can_modify": True,
         },
@@ -185,8 +210,8 @@ def run(github, team, apply=False, exists=in_channel, log=print):
         for name in titles.inits(item["title"]):
             if name.lower() not in lowered and name not in team.ignored:
                 found.setdefault(name, item["number"])
-    login = github.rest("GET", "/user")["login"]
-    open_pr, rejected = proposals(github, login, team)
+    place = where(github)
+    open_pr, rejected = proposals(github, place[1], team)
     found = {a: n for a, n in found.items() if a not in rejected}
     present = exists(set(found))
     waiting = sorted(set(found) - present)
@@ -207,6 +232,6 @@ def run(github, team, apply=False, exists=in_channel, log=print):
             log(f"  nothing new; {config.NIXKEEPER}#{number} stays open")
         return found
     if apply:
-        number = publish(github, login, team, found, open_pr)
+        number = publish(github, place, team, found, open_pr)
         log(f"  proposed: https://github.com/{config.NIXKEEPER}/pull/{number}")
     return found

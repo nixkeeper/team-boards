@@ -93,6 +93,7 @@ class FakeGitHub:
         self.added = []
         self.statuses = []
         self.calls = []
+        self.fork = True  # the token's account has a fork of nixkeeper
 
     def get(self, url):
         return self.files[url]
@@ -137,6 +138,13 @@ class FakeGitHub:
         self.calls.append((method, path, body))
         if path == "/user":
             return {"login": "bot"}
+        if path == "/repos/bot/nixkeeper":
+            if not self.fork:
+                raise Unavailable("404", 404)
+            return {
+                "full_name": "bot/nixkeeper",
+                "parent": {"full_name": config.NIXKEEPER},
+            }
         if path.startswith(f"/repos/{config.NIXKEEPER}/pulls?"):
             return self.pulls
         if path.endswith("/git/ref/heads/main"):

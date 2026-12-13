@@ -35,7 +35,8 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   [`add-inits.yml`](.github/workflows/add-inits.yml)). Merged PRs in the
   board's Done column titled `foo: init at 1.0` (or
   `foo{,-server}: init at 1.0`) add a package. Once nixos-unstable has it,
-  it's proposed in one PR to nixkeeper, opened from the bot's fork and
+  it's proposed in one PR to nixkeeper, opened from the account's fork (or a
+  branch of nixkeeper) and
   updated as more arrive. A person merges it. Closing it unmerged leaves
   its packages out for good; `ignored` in
   [`team_boards/config.py`](team_boards/config.py) does the same for any
@@ -54,18 +55,18 @@ whatever the time of their reviews (the workflow's "backfill" input).
 
 ## Setup
 
-Both jobs act as a bot account, with its token in the `BOARD_TOKEN`
-secret:
+Both jobs act as one GitHub account, with its classic token (the `project`
+and `public_repo` scopes) in this repository's `BOARD_TOKEN` secret. The
+account needs write access to the board, which GitHub gives only to a
+member of the board's organization or an outside collaborator on one of its
+repositories. For now it's nixkeeper's maintainer's token; a bot account can take over
+by swapping the secret.
 
-1. A GitHub account for the bot, with write access to the board (a
-   project admin adds it under the board's settings, Manage access).
-2. Its fork of `nixkeeper/nixkeeper`, named `nixkeeper`. The proposals come
-   from there, so the bot needs no write access to nixkeeper.
-3. A classic token of the bot's with the `project` and `public_repo`
-   scopes, saved as this repository's `BOARD_TOKEN` secret.
+The proposals go to a branch of the account's fork of `nixkeeper/nixkeeper`
+when it has one, and to a branch of `nixkeeper/nixkeeper` itself otherwise.
 
 Another team: a line in `TEAMS` ([`team_boards/config.py`](team_boards/config.py))
-with its list and board, and the bot added to its board.
+with its list and board, and the token's account given write access to its board.
 
 ## AI & automation disclosure
 
@@ -74,7 +75,7 @@ an AI (Claude, by Anthropic), with a person in the loop: nixkeeper's
 maintainer decides what to build, and reviews and tests every change before
 it's merged. The jobs themselves are automation, for the team: they
 add nixpkgs PRs and issues to the team's board and move them between its
-columns (GitHub shows each addition on the PR or issue, as the bot's), and
+columns (GitHub shows each addition on the PR or issue, as the token's account's), and
 open PRs in nixkeeper. They never comment on, review,
 label, close or merge anything in nixpkgs.
 

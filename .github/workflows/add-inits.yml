@@ -2,9 +2,9 @@ name: "Boards: propose new packages"
 
 # Daily: proposes the new packages on each team's board (merged init PRs in
 # its Done column, once on nixos-unstable) for its nixkeeper list, in one PR
-# to nixkeeper from the bot's fork (team_boards/add_inits.py). Needs the
-# BOARD_TOKEN secret: the bot account's classic token (project and
-# public_repo scopes), and its fork of nixkeeper/nixkeeper.
+# to nixkeeper (team_boards/add_inits.py). Needs the BOARD_TOKEN secret: a
+# classic token (project and public_repo scopes) of an account that can
+# edit the boards (README.md, Setup).
 
 on:
   schedule:

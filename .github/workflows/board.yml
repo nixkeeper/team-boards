@@ -3,7 +3,8 @@ name: "Boards: sync"
 # Hourly: adds each team's open nixpkgs PRs and issues to its GitHub project
 # board, and moves its reviewed and approved PRs to their columns
 # (team_boards/sync.py); at most MAX_ADDS added a run. Needs the BOARD_TOKEN
-# secret: the bot account's classic token (project and public_repo scopes).
+# secret: a classic token (project and public_repo scopes) of an account that
+# can edit the boards (README.md, Setup).
 
 on:
   schedule:

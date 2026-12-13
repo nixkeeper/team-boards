@@ -105,3 +105,17 @@ class AddInits(unittest.TestCase):
         github = FakeGitHub(items=[item(1, "newgame: init at 1.0", DONE, merged=True)])
         self.assertEqual(run_it(github, apply=False), {"newgame": 1})
         self.assertFalse([c for c in github.calls if c[0] != "GET"])
+
+    def test_without_a_fork_a_branch_of_nixkeeper(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        github.fork = False
+        run_it(github)
+        put = next(c for c in github.calls if c[0] == "PUT")
+        self.assertEqual(
+            put[1], f"/repos/{config.NIXKEEPER}/contents/package-lists/gaming.nix"
+        )
+        self.assertFalse([c for c in github.calls if "merge-upstream" in c[1]])
+        opened = next(
+            c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")
+        )
+        self.assertEqual(opened[2]["head"], "nixkeeper:team-boards/gaming")
