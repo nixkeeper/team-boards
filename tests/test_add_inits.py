@@ -1,4 +1,5 @@
 import base64
+import json
 import unittest
 
 from team_boards import add_inits, config
@@ -130,3 +131,21 @@ class AddInits(unittest.TestCase):
         )
         found = run_it(github, present=["obs-studio-plugins.obs-aitum-stream-suite"])
         self.assertEqual(found, {"obs-studio-plugins.obs-aitum-stream-suite": 1})
+
+
+class PinnedTest(unittest.TestCase):
+    def test_reads_nixkeepers_nixpkgs(self):
+        lock = {
+            "nodes": {
+                "root": {"inputs": {"nixpkgs": "nixpkgs_2"}},
+                "nixpkgs": {"locked": {"rev": "old"}},
+                "nixpkgs_2": {"locked": {"rev": "abc123"}},
+            }
+        }
+
+        class Lock:
+            def get_text(self, url):
+                assert url == config.LOCK_URL, url
+                return json.dumps(lock)
+
+        self.assertEqual(add_inits.pinned(Lock()), "abc123")

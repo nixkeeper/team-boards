@@ -1,8 +1,8 @@
 """Propose the new packages on a team's board for its nixkeeper list.
 
 The board's Done column has the team's merged PRs. Those titled
-"foo: init at 1.0" add a package; once nixos-unstable has it (nixkeeper's
-sync checks the lists against that channel), it's proposed for the list in
+"foo: init at 1.0" add a package; once the nixpkgs nixkeeper pins has it
+(its CI checks the lists against that), it's proposed for the list in
 one PR to nixkeeper, from the token's fork of it (or a branch of nixkeeper
 itself, when the token's account has no fork). A person merges
 it, or closes it: the attributes of a PR closed without merging aren't
@@ -10,6 +10,7 @@ proposed again. The team's ignored attributes never are.
 """
 
 import base64
+import functools
 import json
 import os
 import re
@@ -22,11 +23,11 @@ from .github import Unavailable
 MARKER = re.compile(r"<!-- team-boards: (\S+) attrs=([^ ]*) -->")
 FILE = "package-lists/{}.nix"
 
-# nixos-unstable's attributes, without aliases (as the package index has
-# them): which of the names (NAMES, a JSON list) it has.
+# A nixpkgs' attributes (NIXPKGS, a tarball URL), without aliases (as the
+# package index has them): which of the names (NAMES, a JSON list) it has.
 EXISTS = """
 let
-  pkgs = import (builtins.fetchTarball (builtins.getEnv "CHANNEL")) {
+  pkgs = import (builtins.fetchTarball (builtins.getEnv "NIXPKGS")) {
     system = "x86_64-linux";
     config = { allowAliases = false; allowUnfree = true; };
     overlays = [ ];
@@ -39,15 +40,22 @@ builtins.filter has names
 """
 
 
-def in_channel(names):
-    """Return which of names nixos-unstable has, with nix eval."""
+def pinned(github):
+    """Return the nixpkgs revision nixkeeper's flake.lock on main pins."""
+    lock = json.loads(github.get_text(config.LOCK_URL))
+    node = lock["nodes"]["root"]["inputs"]["nixpkgs"]
+    return lock["nodes"][node]["locked"]["rev"]
+
+
+def in_nixpkgs(rev, names):
+    """Return which of names nixpkgs at rev has, with nix eval."""
     if not names:
         return set()
     out = subprocess.run(
         ["nix", "eval", "--impure", "--json", "--expr", EXISTS],
         env={
             **os.environ,
-            "CHANNEL": config.CHANNEL_URL,
+            "NIXPKGS": config.NIXPKGS_TARBALL.format(rev),
             "NAMES": json.dumps(sorted(names)),
         },
         check=True,
@@ -112,7 +120,7 @@ def describe(team, found):
     lines = [
         f"New packages from the {team.list} team's board "
         f"(https://github.com/orgs/{team.org}/projects/{team.project}), "
-        "merged and on nixos-unstable:",
+        "merged and in the nixpkgs nixkeeper pins:",
         "",
         *(f"- `{a}`: NixOS/nixpkgs#{found[a]}" for a in names),
         "",
@@ -188,15 +196,15 @@ def publish(github, place, team, found, open_pr):
 
 
 def in_sets(found, listed, exists):
-    """Return found, with each name the channel lacks at the top level
+    """Return found, with each name nixpkgs lacks at the top level
     replaced by the same name in one of the list's package sets
     (obs-aitum-stream-suite: obs-studio-plugins.obs-aitum-stream-suite),
-    when the channel has it there and the list doesn't yet.
+    when nixpkgs has it there and the list doesn't yet.
 
     Args:
         found: {name: init PR number}.
         listed: The list's attributes.
-        exists: Which of some names the channel has.
+        exists: Which of some names nixpkgs has.
     """
     sets = sorted({a.rsplit(".", 1)[0] for a in listed if "." in a})
     lowered = {a.lower() for a in listed}
@@ -211,16 +219,19 @@ def in_sets(found, listed, exists):
     return result
 
 
-def run(github, team, apply=False, exists=in_channel, log=print):
+def run(github, team, apply=False, exists=None, log=print):
     """Propose the board's merged init PRs' packages for the team's list.
 
     Args:
         apply: Open or update the PR; otherwise only say what it'd have.
-        exists: Which of some names nixos-unstable has.
+        exists: Which of some names nixpkgs has; by default, the nixpkgs
+            nixkeeper pins.
 
     Returns:
         {attribute: init PR number}: what's proposed.
     """
+    if exists is None:
+        exists = functools.partial(in_nixpkgs, pinned(github))
     listed = lists.attrs(github.get_text(config.list_url(team.list)))
     lowered = {a.lower() for a in listed}
     found = {}
@@ -243,7 +254,7 @@ def run(github, team, apply=False, exists=in_channel, log=print):
     found = {a: n for a, n in found.items() if a in present}
     log(
         f"{team.list}: {len(found)} new packages to propose"
-        + (f"; not on nixos-unstable yet: {', '.join(waiting)}" if waiting else "")
+        + (f"; not in nixkeeper's nixpkgs yet: {', '.join(waiting)}" if waiting else "")
         + (f"; left out (closed unmerged): {len(rejected)}" if rejected else "")
     )
     for a in sorted(found):

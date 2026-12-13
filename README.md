@@ -35,8 +35,8 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
 - **Proposes the board's new packages for the list** (daily,
   [`add-inits.yml`](.github/workflows/add-inits.yml)). Merged PRs in the
   board's Done column titled `foo: init at 1.0` (or
-  `foo{,-server}: init at 1.0`) add a package. Once nixos-unstable has it,
-  it's proposed in one PR to nixkeeper, opened from the account's fork (or a
+  `foo{,-server}: init at 1.0`) add a package. Once the nixpkgs nixkeeper's
+  `flake.lock` pins has it (nixkeeper's CI checks the lists against that), it's proposed in one PR to nixkeeper, opened from the account's fork (or a
   branch of nixkeeper) and
   updated as more arrive. A person merges it. Closing it unmerged leaves
   its packages out for good; `ignored` in
