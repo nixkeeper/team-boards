@@ -141,6 +141,23 @@ class AddInits(unittest.TestCase):
         found = run_it(github, present=["obs-studio-plugins.obs-aitum-stream-suite"])
         self.assertEqual(found, {"obs-studio-plugins.obs-aitum-stream-suite": 1})
 
+    def test_not_one_listed_already_in_a_set(self):
+        listed = LIST_WITH_SET.replace("wlrobs", "obs-aitum-stream-suite")
+        github = FakeGitHub(
+            items=[item(1, "obs-aitum-stream-suite: init at 1.2.6", DONE, merged=True)],
+            text=listed,
+        )
+        lines = []
+        found = add_inits.run(
+            github,
+            TEAM,
+            exists=lambda _: {"obs-studio-plugins.obs-aitum-stream-suite"},
+            categorized=set,
+            log=lines.append,
+        )
+        self.assertEqual(found, {})
+        self.assertNotIn("not in nixkeeper's nixpkgs yet", lines[0])
+
 
 class Category(unittest.TestCase):
     def test_packages_in_the_category_are_proposed(self):

@@ -268,7 +268,8 @@ def in_sets(found, listed, exists):
     """Return found, with each name nixpkgs lacks at the top level
     replaced by the same name in one of the list's package sets
     (obs-aitum-stream-suite: obs-studio-plugins.obs-aitum-stream-suite),
-    when nixpkgs has it there and the list doesn't yet.
+    when nixpkgs has it there and the list doesn't yet; dropped when the
+    list has it there already.
 
     Args:
         found: {name: init PR number}.
@@ -283,7 +284,11 @@ def in_sets(found, listed, exists):
     result = dict(found)
     for full in sorted(present):
         short = nested[full]
-        if short in result and full.lower() not in lowered:
+        if short not in result:
+            continue
+        if full.lower() in lowered:
+            del result[short]  # listed already, in its set
+        else:
             result[full] = result.pop(short)
     return result
 
