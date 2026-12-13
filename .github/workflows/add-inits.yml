@@ -1,7 +1,8 @@
 name: "Boards: propose new packages"
 
 # Daily: proposes the new packages on each team's board (merged init PRs in
-# its Done column, once in the nixpkgs nixkeeper pins) for its nixkeeper list, in one PR
+# its Done column) and those in its desktop category (Game), once in the
+# nixpkgs nixkeeper pins, for its nixkeeper list, in one PR
 # to nixkeeper (team_boards/add_inits.py). Needs the BOARD_TOKEN secret: a
 # classic token (project and public_repo scopes) of an account that can
 # edit the boards (README.md, Setup).
@@ -33,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Nix: which packages that nixpkgs has (nix eval).
+      # Nix: which packages that nixpkgs has (nix eval), and its source.
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 

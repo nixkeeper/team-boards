@@ -46,6 +46,9 @@ class Team:
         ignored: Attributes never proposed for the list.
         label: A nixpkgs label people give the team's PRs and issues by
             hand: any open one with it is the team's too.
+        category: A desktop entry category ("Game"): the packages in
+            pkgs/by-name whose desktop entry has it are proposed for the
+            list too.
     """
 
     list: str
@@ -54,10 +57,20 @@ class Team:
     columns: Columns = Columns()
     ignored: frozenset = frozenset()
     label: str = None
+    category: str = None
 
 
 TEAMS = {
-    "gaming": Team(list="gaming", org="NixOS", project=124, label="6.topic: games"),
+    "gaming": Team(
+        list="gaming",
+        org="NixOS",
+        project=124,
+        label="6.topic: games",
+        category="Game",
+        # In the Game category but not for the list: a CNC tool and a
+        # zoomable desktop.
+        ignored=frozenset({"ugs", "eaglemode"}),
+    ),
 }
 
 # The token's environment variable: a classic token with the project scope

@@ -1,9 +1,10 @@
 """Propose the new packages on a team's board for its nixkeeper list.
 
 The board's Done column has the team's merged PRs. Those titled
-"foo: init at 1.0" add a package; once the nixpkgs nixkeeper pins has it
-(its CI checks the lists against that), it's proposed for the list in
-one PR to nixkeeper, from the token's fork of it (or a branch of nixkeeper
+"foo: init at 1.0" add a package; so does a package in pkgs/by-name whose
+desktop entry has the team's category ("Game"). Once the nixpkgs nixkeeper
+pins has it (its CI checks the lists against that), it's proposed for the
+list in one PR to nixkeeper, from the token's fork of it (or a branch of nixkeeper
 itself, when the token's account has no fork). A person merges
 it, or closes it: the attributes of a PR closed without merging aren't
 proposed again. The team's ignored attributes never are.
@@ -45,6 +46,61 @@ def pinned(github):
     lock = json.loads(github.get_text(config.LOCK_URL))
     node = lock["nodes"]["root"]["inputs"]["nixpkgs"]
     return lock["nodes"][node]["locked"]["rev"]
+
+
+# A desktop entry's categories, in Nix (makeDesktopItem's
+# categories = [ "Game" ... ]) or in a .desktop file (Categories=Game;...).
+NIX_CATEGORIES = re.compile(r"categories\s*=\s*\[([^\]]*)\]")
+DESKTOP_CATEGORIES = re.compile(r"^Categories=(.*)$", re.M)
+
+
+def source(rev):
+    """Return the path of nixpkgs' source at rev, fetched by Nix."""
+    url = config.NIXPKGS_TARBALL.format(rev)
+    return subprocess.run(
+        [
+            "nix",
+            "eval",
+            "--impure",
+            "--raw",
+            "--expr",
+            f'builtins.fetchTarball "{url}"',
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def has_category(text, category):
+    """Return whether a package's files give its desktop entry a category."""
+    for m in NIX_CATEGORIES.finditer(text):
+        if f'"{category}"' in m.group(1):
+            return True
+    return any(
+        category in m.group(1).strip().strip('";').split(";")
+        for m in DESKTOP_CATEGORIES.finditer(text)
+    )
+
+
+def in_category(root, category):
+    """Return the packages in nixpkgs' pkgs/by-name (under root) whose
+    .nix or .desktop files give their desktop entry a category."""
+    by_name = os.path.join(root, "pkgs", "by-name")
+    found = set()
+    for shard in sorted(os.listdir(by_name)):
+        if not os.path.isdir(os.path.join(by_name, shard)):
+            continue
+        for name in os.listdir(os.path.join(by_name, shard)):
+            text = ""
+            for folder, _, files in os.walk(os.path.join(by_name, shard, name)):
+                for f in files:
+                    if f.endswith((".nix", ".desktop")):
+                        with open(os.path.join(folder, f), errors="replace") as file:
+                            text += file.read() + "\n"
+            if has_category(text, category):
+                found.add(name)
+    return found
 
 
 def in_nixpkgs(rev, names):
@@ -112,17 +168,30 @@ def describe(team, found):
     """Return a proposal's title and description.
 
     Args:
-        found: {attribute: the init PR's number}.
+        found: {attribute: the init PR's number, or None for a package
+            found by its desktop entry's category}.
     """
     names = sorted(found)
     shown = ", ".join(names) if len(names) <= 3 else f"{len(names)} packages"
     title = f"package-lists: add {shown} to {team.list}"
+
+    def why(a):
+        if found[a] is None:
+            return f"its desktop entry's category is {team.category}"
+        return f"NixOS/nixpkgs#{found[a]}"
+
+    board_url = f"https://github.com/orgs/{team.org}/projects/{team.project}"
     lines = [
-        f"New packages from the {team.list} team's board "
-        f"(https://github.com/orgs/{team.org}/projects/{team.project}), "
-        "merged and in the nixpkgs nixkeeper pins:",
+        f"New packages for the {team.list} list, in the nixpkgs nixkeeper "
+        f"pins: init PRs merged on the team's board ({board_url})"
+        + (
+            f", and packages whose desktop entry is in the {team.category} category"
+            if team.category
+            else ""
+        )
+        + ":",
         "",
-        *(f"- `{a}`: NixOS/nixpkgs#{found[a]}" for a in names),
+        *(f"- `{a}`: {why(a)}" for a in names),
         "",
         "Opened by nixkeeper/team-boards. Close it to leave these out: "
         "they won't be proposed again.",
@@ -219,19 +288,29 @@ def in_sets(found, listed, exists):
     return result
 
 
-def run(github, team, apply=False, exists=None, log=print):
-    """Propose the board's merged init PRs' packages for the team's list.
+def run(github, team, apply=False, exists=None, categorized=None, log=print):
+    """Propose the board's merged init PRs' packages for the team's list,
+    and those in the team's desktop category.
 
     Args:
         apply: Open or update the PR; otherwise only say what it'd have.
         exists: Which of some names nixpkgs has; by default, the nixpkgs
             nixkeeper pins.
+        categorized: Returns the packages in the team's category; by
+            default, those in the nixpkgs nixkeeper pins.
 
     Returns:
-        {attribute: init PR number}: what's proposed.
+        {attribute: init PR number, or None for one in the category}: what's
+        proposed.
     """
+    if exists is None or (categorized is None and team.category):
+        rev = pinned(github)
     if exists is None:
-        exists = functools.partial(in_nixpkgs, pinned(github))
+        exists = functools.partial(in_nixpkgs, rev)
+    if categorized is None:
+        categorized = (
+            (lambda: in_category(source(rev), team.category)) if team.category else set
+        )
     listed = lists.attrs(github.get_text(config.list_url(team.list)))
     lowered = {a.lower() for a in listed}
     found = {}
@@ -245,6 +324,9 @@ def run(github, team, apply=False, exists=None, log=print):
         for name in titles.inits(item["title"]):
             if name.lower() not in lowered and name not in team.ignored:
                 found.setdefault(name, item["number"])
+    for name in sorted(categorized()):
+        if name.lower() not in lowered and name not in team.ignored:
+            found.setdefault(name, None)
     place = where(github)
     open_pr, rejected = proposals(github, place[1], team)
     found = {a: n for a, n in found.items() if a not in rejected}
@@ -252,13 +334,19 @@ def run(github, team, apply=False, exists=None, log=print):
     present = exists(set(found))
     waiting = sorted(set(found) - present)
     found = {a: n for a, n in found.items() if a in present}
+    by_category = sum(n is None for n in found.values())
     log(
         f"{team.list}: {len(found)} new packages to propose"
+        + (f" ({by_category} by their desktop category)" if by_category else "")
         + (f"; not in nixkeeper's nixpkgs yet: {', '.join(waiting)}" if waiting else "")
         + (f"; left out (closed unmerged): {len(rejected)}" if rejected else "")
     )
     for a in sorted(found):
-        log(f"  {a} (NixOS/nixpkgs#{found[a]})")
+        log(
+            f"  {a} ("
+            + (f"NixOS/nixpkgs#{found[a]}" if found[a] else f"{team.category}")
+            + ")"
+        )
     if open_pr and open_pr[1] == set(found):
         log(f"  already proposed: {config.NIXKEEPER}#{open_pr[0]['number']}")
         return found

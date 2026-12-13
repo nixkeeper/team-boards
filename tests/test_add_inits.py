@@ -1,5 +1,7 @@
 import base64
 import json
+import os
+import tempfile
 import unittest
 
 from team_boards import add_inits, config
@@ -19,9 +21,16 @@ def item(number, title, status, merged=False):
     )
 
 
-def run_it(github, present=None, apply=True):
+def run_it(github, present=None, apply=True, games=()):
     exists = (lambda names: set(names)) if present is None else (lambda _: set(present))
-    return add_inits.run(github, TEAM, apply=apply, exists=exists, log=lambda *_: None)
+    return add_inits.run(
+        github,
+        TEAM,
+        apply=apply,
+        exists=exists,
+        categorized=lambda: set(games),
+        log=lambda *_: None,
+    )
 
 
 def pull(number, state, attrs, merged=False):
@@ -131,6 +140,47 @@ class AddInits(unittest.TestCase):
         )
         found = run_it(github, present=["obs-studio-plugins.obs-aitum-stream-suite"])
         self.assertEqual(found, {"obs-studio-plugins.obs-aitum-stream-suite": 1})
+
+
+class Category(unittest.TestCase):
+    def test_packages_in_the_category_are_proposed(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        found = run_it(github, games=["newgame", "solitaire", "wesnoth"])
+        self.assertEqual(found, {"newgame": 9, "solitaire": None})
+        opened = next(
+            c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")
+        )
+        self.assertIn(
+            "- `solitaire`: its desktop entry's category is Game", opened[2]["body"]
+        )
+        self.assertIn("- `newgame`: NixOS/nixpkgs#9", opened[2]["body"])
+
+    def test_not_what_was_closed_unmerged(self):
+        github = FakeGitHub(pulls=[pull(3, "closed", ["solitaire"])])
+        self.assertEqual(run_it(github, games=["solitaire"]), {})
+
+    def test_reads_categories(self):
+        nix = 'makeDesktopItem { categories = [\n "Game"\n "ArcadeGame" ]; }'
+        self.assertTrue(add_inits.has_category(nix, "Game"))
+        self.assertFalse(add_inits.has_category(nix.replace('"Game"', ""), "Game"))
+        self.assertTrue(add_inits.has_category("Categories=Game;Emulator;", "Game"))
+        self.assertFalse(add_inits.has_category("Categories=GameTool;", "Game"))
+        self.assertFalse(add_inits.has_category('categories = [ "Utility" ];', "Game"))
+
+    def test_finds_them_in_by_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, text in {
+                "so/solitaire/package.nix": 'categories = [ "Game" ];',
+                "so/solitaire/data/x.desktop": "Categories=Game;",
+                "ed/editor/package.nix": 'categories = [ "Utility" ];',
+                "da/daemon/package.nix": "{ }",
+            }.items():
+                path = os.path.join(root, "pkgs", "by-name", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(text)
+            open(os.path.join(root, "pkgs", "by-name", "README.md"), "w").close()
+            self.assertEqual(add_inits.in_category(root, "Game"), {"solitaire"})
 
 
 class PinnedTest(unittest.TestCase):
