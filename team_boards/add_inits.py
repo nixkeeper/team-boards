@@ -174,10 +174,13 @@ def run(github, team, apply=False, exists=in_channel, log=print):
     """
     listed = lists.attrs(github.get_text(config.list_url(team.list)))
     lowered = {a.lower() for a in listed}
-    _, items = board.items(github, team)
     found = {}
-    for item in items:
-        if item["status"] != team.done or not item["merged"]:
+    for item in board.items(github, team)["items"]:
+        if (
+            item["kind"] != "pr"
+            or item["status"] != team.columns.done
+            or not item["merged"]
+        ):
             continue
         for name in titles.inits(item["title"]):
             if name.lower() not in lowered and name not in team.ignored:

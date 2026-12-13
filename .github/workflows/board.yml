@@ -1,7 +1,8 @@
-name: "Boards: add PRs"
+name: "Boards: sync"
 
-# Hourly: adds each team's open nixpkgs PRs to its GitHub project board
-# (team_boards/add_prs.py), at most MAX_ADDS a run. Needs the BOARD_TOKEN
+# Hourly: adds each team's open nixpkgs PRs and issues to its GitHub project
+# board, and moves its reviewed and approved PRs to their columns
+# (team_boards/sync.py); at most MAX_ADDS added a run. Needs the BOARD_TOKEN
 # secret: the bot account's classic token (project and public_repo scopes).
 
 on:
@@ -10,19 +11,23 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: "Add them (otherwise only list them)"
+        description: "Make the changes (otherwise only list them)"
         type: boolean
         default: true
+      backfill:
+        description: "Move PRs whatever the time of their reviews (a first run)"
+        type: boolean
+        default: false
 
 concurrency:
-  group: add-prs
+  group: board
   cancel-in-progress: false
 
 permissions:
   contents: read  # the token below does the writing
 
 jobs:
-  add-prs:
+  board:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,10 +36,13 @@ jobs:
           persist-credentials: false
 
       # The runner's Python 3: the code uses the standard library only.
-      - name: Add the teams' PRs to their boards
+      - name: Sync the teams' boards
         env:
           BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
           APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+          BACKFILL: ${{ inputs.backfill || false }}
         run: |
-          if [ "$APPLY" = true ]; then set -- --apply; fi
-          python3 -m team_boards add-prs "$@"
+          set --
+          if [ "$APPLY" = true ]; then set -- "$@" --apply; fi
+          if [ "$BACKFILL" = true ]; then set -- "$@" --backfill; fi
+          python3 -m team_boards board "$@"

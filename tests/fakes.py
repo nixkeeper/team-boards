@@ -1,5 +1,8 @@
 """A GitHub of the tests' making."""
 
+import base64
+import re
+
 from team_boards import config
 from team_boards.github import Unavailable
 
@@ -12,45 +15,87 @@ LIST = """[
 ]
 """
 
+COLUMNS = {name: f"OPT_{key}" for key, name in vars(config.Columns()).items()}
 
-def item(number, title, status="📋 Backlog", merged=False, archived=False):
-    """Return a board item as GraphQL gives it."""
+
+def pr(n, title="wesnoth: 1 -> 2", **kw):
+    """Return a PR as GraphQL gives it (kw: state, merged, draft, author,
+    labels, labeled {label: when}, reviews [(login, when)])."""
     return {
-        "isArchived": archived,
-        "status": {"name": status} if status else None,
-        "content": {
-            "__typename": "PullRequest",
-            "number": number,
-            "title": title,
-            "merged": merged,
-            "repository": {"nameWithOwner": "NixOS/nixpkgs"},
+        "__typename": "PullRequest",
+        "id": f"PR_{n}",
+        "number": n,
+        "title": title,
+        "prState": kw.get("state", "OPEN"),
+        "merged": kw.get("merged", False),
+        "isDraft": kw.get("draft", False),
+        "repository": {"nameWithOwner": "NixOS/nixpkgs"},
+        "author": {"login": kw.get("author", "someone")},
+        "labels": {"nodes": [{"name": n} for n in kw.get("labels", ())]},
+        "reviews": {
+            "nodes": [
+                {"state": "COMMENTED", "submittedAt": at, "author": {"login": who}}
+                for who, at in kw.get("reviews", ())
+            ]
+        },
+        "timelineItems": {
+            "nodes": [
+                {"createdAt": at, "label": {"name": name}}
+                for name, at in kw.get("labeled", {}).items()
+            ]
         },
     }
 
 
-def pr_state(n, state="OPEN", on=(), removed=()):
-    """Return a PR as board.addable asks for it."""
+def issue(n, title="wesnoth: crashes", state="OPEN"):
+    """Return an issue as GraphQL gives it."""
     return {
-        "id": f"PR_{n}",
-        "state": state,
-        "projectItems": {"nodes": [{"project": {"id": p}} for p in on]},
-        "timelineItems": {"nodes": [{"project": p and {"id": p}} for p in removed]},
+        "__typename": "Issue",
+        "id": f"I_{n}",
+        "number": n,
+        "title": title,
+        "issueState": state,
+        "repository": {"nameWithOwner": "NixOS/nixpkgs"},
     }
 
 
+def item(content, status="📋 Backlog", updated="2026-12-01T00:00:00Z", archived=False):
+    """Return a board item as GraphQL gives it."""
+    return {
+        "id": f"ITEM_{content['number']}",
+        "isArchived": archived,
+        "updatedAt": updated,
+        "status": {"name": status} if status else None,
+        "content": content,
+    }
+
+
+def on_boards(content, on=(), removed=()):
+    """Return a PR or issue as board.addable asks for it."""
+    nodes = {"nodes": [{"project": p and {"id": p}} for p in removed]}
+    on_nodes = {"nodes": [{"project": {"id": p}} for p in on]}
+    return {**content, "projectItems": on_nodes, "removed": nodes}
+
+
 class FakeGitHub:
-    def __init__(self, digest=None, items=(), prs=None, pulls=(), text=LIST):
-        self.digest = digest
+    def __init__(
+        self, prs=(), issues=(), items=(), nodes=None, pulls=(), text=LIST, at=None
+    ):
+        at = at or "2026-12-13T11:00:00Z"
+        self.files = {
+            config.PRS_URL: {"generatedAt": at, "prs": list(prs)},
+            config.ISSUES_URL: {"generatedAt": at, "issues": list(issues)},
+        }
         self.items = list(items)
-        self.prs = prs or {}  # number: pr_state(...)
+        self.nodes = nodes or {}  # number: on_boards(...)
         self.pulls = list(pulls)  # the bot's PRs to nixkeeper
         self.text = text
         self.added = []
+        self.statuses = []
         self.calls = []
 
     def get(self, url):
-        assert url == config.DIGEST_URL, url
-        return self.digest
+        return self.files[url]
 
     def get_text(self, url):
         assert url == config.list_url("gaming"), url
@@ -59,12 +104,23 @@ class FakeGitHub:
     def graphql(self, query, variables=None):
         if "addProjectV2ItemById" in query:
             self.added.append(variables["content"])
+            return {
+                "addProjectV2ItemById": {"item": {"id": f"NEW_{variables['content']}"}}
+            }
+        if "updateProjectV2ItemFieldValue" in query:
+            self.statuses.append((variables["item"], variables["option"]))
             return {}
         if "organization" in query:
             return {
                 "organization": {
                     "projectV2": {
                         "id": "BOARD",
+                        "field": {
+                            "id": "STATUS",
+                            "options": [
+                                {"id": i, "name": n} for n, i in COLUMNS.items()
+                            ],
+                        },
                         "items": {
                             "nodes": self.items,
                             "pageInfo": {"hasNextPage": False, "endCursor": None},
@@ -72,12 +128,10 @@ class FakeGitHub:
                     }
                 }
             }
-        repo = {}
-        for key in query.split("p")[1:]:
-            head = key.split(":", 1)[0]
-            if head.isdigit() and int(head) in self.prs:
-                repo[f"p{head}"] = self.prs[int(head)]
-        return {"repository": repo}
+        asked = [int(n) for n in re.findall(r"\bn(\d+): issueOrPullRequest", query)]
+        return {
+            "repository": {f"n{n}": self.nodes[n] for n in asked if n in self.nodes}
+        }
 
     def rest(self, method, path, body=None):
         self.calls.append((method, path, body))
@@ -90,8 +144,6 @@ class FakeGitHub:
         if path.endswith("/git/ref/heads/team-boards/gaming"):
             raise Unavailable("404", 404)
         if "/contents/" in path and method == "GET":
-            import base64
-
             return {
                 "content": base64.b64encode(self.text.encode()).decode(),
                 "sha": "F",

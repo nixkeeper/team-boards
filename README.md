@@ -7,16 +7,30 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
 
 ## What it does
 
-- **Adds the team's open PRs to its board** (hourly,
-  [`add-prs.yml`](.github/workflows/add-prs.yml)). A nixpkgs PR is the
-  team's when its title names a package on the list (`foo: 1.0 -> 1.1`,
-  `foo, bar: fix build`), or when every package it touches is on the list
-  (`nixos/fex: init module`). A treewide PR that touches a few of them as
-  well isn't. The open PRs come from
+- **Keeps the board in step** (hourly,
+  [`board.yml`](.github/workflows/board.yml)):
+  - **adds the team's open PRs.** A nixpkgs PR is the team's when its title
+    names a package on the list (`foo: 1.0 -> 1.1`, `foo, bar: fix build`),
+    or when every package it touches is on the list (`nixos/fex: init
+    module`). A treewide PR that touches a few of them as well isn't. A new
+    PR goes to the column its reviews say (below), or else 🚧 Drafts,
+    r-ryantm (the update bot's) or 📋 Backlog;
+  - **adds the team's open issues** to Issues: those whose title names a
+    package on the list (`foo: crashes on start`, `Build failure: foo`,
+    `Update request: foo 1.0 → 1.1`);
+  - **moves reviewed PRs on:** 👀 In review once someone other than its
+    author reviews it, 👍 Approvals once nixpkgs labels its approvals
+    (`12.approvals: 1`), ☑️ Approved by maintainer once a package maintainer
+    approves it (`12.approved-by: package-maintainer`). Forward only, and
+    only when that came after the item was last changed, so moving one back
+    by hand sticks. Nothing is moved out of ✅ Done or Issues;
+  - **once only:** a PR or issue already on the board (archived included)
+    or ever taken off it isn't added again, so taking one off keeps it off.
+    At most 50 are added a run.
+
+  The open PRs and issues come from
   [nixkeeper-prs' digest](https://github.com/nixkeeper/digest-prs), updated
-  every hour. A PR is added once: one already on the board (archived
-  included) or ever taken off it is left alone, so taking a PR off the
-  board keeps it off. At most 50 are added a run.
+  every hour.
 - **Proposes the board's new packages for the list** (daily,
   [`add-inits.yml`](.github/workflows/add-inits.yml)). Merged PRs in the
   board's Done column titled `foo: init at 1.0` (or
@@ -31,9 +45,12 @@ Run by hand, it only says what it would change: `--apply` makes the
 changes, as the workflows do.
 
 ```sh
-BOARD_TOKEN=... nix run . -- add-prs
+BOARD_TOKEN=... nix run . -- board
 BOARD_TOKEN=... nix run . -- add-inits
 ```
+
+On its first run, `board --backfill` moves the PRs already on the board
+whatever the time of their reviews (the workflow's "backfill" input).
 
 ## Setup
 
@@ -56,9 +73,10 @@ This repository's code and documentation are written with the assistance of
 an AI (Claude, by Anthropic), with a person in the loop: nixkeeper's
 maintainer decides what to build, and reviews and tests every change before
 it's merged. The jobs themselves are automation, for the team: they
-add nixpkgs PRs to the team's board (which GitHub shows on each PR as the
-bot adding it), and open PRs in nixkeeper. They never comment on, review,
-close or merge anything in nixpkgs.
+add nixpkgs PRs and issues to the team's board and move them between its
+columns (GitHub shows each addition on the PR or issue, as the bot's), and
+open PRs in nixkeeper. They never comment on, review,
+label, close or merge anything in nixpkgs.
 
 ## License
 

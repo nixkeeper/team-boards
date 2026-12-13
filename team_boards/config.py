@@ -7,6 +7,32 @@ NIXKEEPER = "nixkeeper/nixkeeper"
 
 
 @dataclass(frozen=True)
+class Columns:
+    """A board's columns (its Status options), by what they hold.
+
+    Attributes:
+        backlog: A new PR with nothing else to say.
+        drafts: A new draft PR.
+        bot: A new PR from the update bot.
+        reviewed: An open PR someone other than its author reviewed.
+        approvals: One labelled with its approvals ("12.approvals: 1").
+        maintainer: One a package maintainer approved
+            ("12.approved-by: package-maintainer").
+        issues: Issues.
+        done: Merged PRs (the board's own workflows put them there).
+    """
+
+    backlog: str = "📋 Backlog"
+    drafts: str = "🚧 Drafts"
+    bot: str = "r-ryantm"
+    reviewed: str = "👀 In review"
+    approvals: str = "👍 Approvals"
+    maintainer: str = "☑️ Approved by maintainer"
+    issues: str = "Issues"
+    done: str = "✅ Done"
+
+
+@dataclass(frozen=True)
 class Team:
     """A nixpkgs team's board and its nixkeeper list.
 
@@ -14,14 +40,14 @@ class Team:
         list: The nixkeeper list (package-lists/<list>.nix).
         org: The GitHub organization the board belongs to.
         project: The board's number (github.com/orgs/<org>/projects/<n>).
-        done: The Status column whose merged init PRs join the list.
+        columns: Its board's columns.
         ignored: Attributes never proposed for the list.
     """
 
     list: str
     org: str
     project: int
-    done: str = "✅ Done"
+    columns: Columns = Columns()
     ignored: frozenset = frozenset()
 
 
@@ -33,8 +59,10 @@ TEAMS = {
 # (to add PRs to the boards) and public_repo (to open PRs from its fork).
 TOKEN_VARIABLE = "BOARD_TOKEN"
 
-# nixkeeper-prs' digest of nixpkgs' open PRs, refreshed hourly.
-DIGEST_URL = "https://raw.githubusercontent.com/nixkeeper/digest-prs/data/data/prs.json"
+# nixkeeper-prs' digest of nixpkgs' open PRs and issues, refreshed hourly.
+DIGEST = "https://raw.githubusercontent.com/nixkeeper/digest-prs/data/data/"
+PRS_URL = DIGEST + "prs.json"
+ISSUES_URL = DIGEST + "issues.json"
 # Used while it's this recent.
 DIGEST_MAX_AGE_HOURS = 6
 
@@ -46,7 +74,13 @@ def list_url(name):
     )
 
 
-# The most PRs added to a board in one run, so a first run (or a sudden
+# The update bot (nixpkgs-update), as GitHub names it.
+BOT = "r-ryantm"
+# nixpkgs' labels for a PR's approvals, and a package maintainer's.
+APPROVALS_LABEL = "12.approvals: "
+MAINTAINER_LABEL = "12.approved-by: package-maintainer"
+
+# The most PRs and issues added to a board in one run, so a first run (or a sudden
 # change in the list) fills it over a few hours instead of at once.
 MAX_ADDS = 50
 # The channel an init PR's attribute must be in before it's proposed: the

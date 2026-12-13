@@ -2,10 +2,17 @@ import base64
 import unittest
 
 from team_boards import add_inits, config
-from tests.fakes import FakeGitHub, item
+from tests.fakes import FakeGitHub, pr
+from tests.fakes import item as board_item
 
 TEAM = config.TEAMS["gaming"]
-DONE = TEAM.done
+DONE = TEAM.columns.done
+
+
+def item(number, title, status, merged=False):
+    return board_item(
+        pr(number, title, merged=merged, state="MERGED" if merged else "OPEN"), status
+    )
 
 
 def run_it(github, present=None, apply=True):

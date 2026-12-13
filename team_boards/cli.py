@@ -1,13 +1,13 @@
-"""The command line: add-prs and add-inits, for one team or all."""
+"""The command line: board and add-inits, for one team or all."""
 
 import argparse
 import os
 import sys
 
-from . import add_inits, add_prs, config
+from . import add_inits, config, sync
 from .github import GitHub
 
-COMMANDS = {"add-prs": add_prs.run, "add-inits": add_inits.run}
+COMMANDS = {"board": sync.run, "add-inits": add_inits.run}
 
 
 def main(argv=None):
@@ -18,6 +18,11 @@ def main(argv=None):
     parser.add_argument(
         "--apply", action="store_true", help="make the changes (default: only say them)"
     )
+    parser.add_argument(
+        "--backfill",
+        action="store_true",
+        help="board: move PRs whatever the time of their reviews (a first run)",
+    )
     args = parser.parse_args(argv)
     token = os.environ.get(config.TOKEN_VARIABLE)
     if not token:
@@ -26,7 +31,10 @@ def main(argv=None):
     failed = False
     for name in args.team or sorted(config.TEAMS):
         try:
-            COMMANDS[args.command](github, config.TEAMS[name], apply=args.apply)
+            options = {"backfill": True} if args.backfill else {}
+            COMMANDS[args.command](
+                github, config.TEAMS[name], apply=args.apply, **options
+            )
         except Exception as e:  # noqa: BLE001 - one team's failure isn't the others'
             print(f"{name}: failed: {e}", file=sys.stderr)
             failed = True
