@@ -55,7 +55,7 @@
       {
         formatter = treefmt.config.build.wrapper;
 
-        # `nix run . -- add-prs` (or add-inits): says what it would change;
+        # `nix run . -- board` (or add-inits): says what it would change;
         # --apply makes the changes, as the workflows do. Needs BOARD_TOKEN.
         apps.default = {
           type = "app";
