@@ -18,6 +18,9 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   - **adds the team's open issues** to Issues: those whose title names a
     package on the list (`foo: crashes on start`, `Build failure: foo`,
     `Update request: foo 1.0 → 1.1`);
+  - **adds what has the team's label** too, whatever it names: any open PR
+    or issue labelled `6.topic: games`, which people add by hand (new
+    games' init PRs, before they're on the list);
   - **puts old ones in 📜 Legacy Backlog:** a PR or issue with no comment,
     review or commit for a year goes there instead when it's added;
   - **moves reviewed PRs on:** 👀 In review once someone other than its

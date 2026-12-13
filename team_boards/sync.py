@@ -5,7 +5,8 @@ list ("foo: 1.0 -> 1.1"), or when every package it touches is on the list
 (a PR titled otherwise, "Joycond: fix pairing", "nixos/fex: init module").
 A treewide PR touching a few of them as well isn't. An issue is the
 team's when its title names one: "foo: crashes on start", or nixpkgs'
-templates, "Build failure: foo", "Update request: foo 1.0 → 1.1".
+templates, "Build failure: foo", "Update request: foo 1.0 → 1.1". Any PR
+or issue with the team's label (people add it by hand) is the team's too.
 
 A new PR or issue with no comment, review or commit for a year goes in
 Legacy Backlog. Otherwise a new draft PR goes in Drafts; another new PR
@@ -200,13 +201,16 @@ def run(
     project = found["id"]
     field, column = options(team, found["status"])
     known = {item["number"] for item in found["items"]}
-    new = [x["n"] for x in prs + issues if x["n"] not in known]
+    numbers = {x["n"] for x in prs + issues}
+    labelled = board.labelled(github, team.label) if team.label else set()
+    new = sorted((numbers | labelled) - known)
     ready = board.addable(github, project, new)
     chosen = sorted(ready)[: config.MAX_ADDS]
     dry = "" if apply else " (dry run)"
     log(
         f"{team.list}: {len(prs)} open PRs and {len(issues)} issues are the "
-        f"team's, {len(new)} not on the board, {len(ready)} can be added; "
+        f"team's by its list, {len(labelled - numbers)} more by its label; "
+        f"{len(new)} not on the board, {len(ready)} can be added; "
         f"adding {len(chosen)}{dry}"
     )
     added = {}

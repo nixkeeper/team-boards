@@ -332,3 +332,18 @@ class Legacy(unittest.TestCase):
             ]
         )
         self.assertEqual(run_it(github)[1], {})
+
+
+class Label(unittest.TestCase):
+    def test_labelled_ones_are_added_too(self):
+        github = FakeGitHub(
+            prs=[digest_pr(1, "wesnoth: x")],
+            labelled=[1, 2, 3],
+            nodes={
+                1: on_boards(pr(1)),
+                2: on_boards(pr(2, title="tetrix: init at 2.5")),
+                3: on_boards(issue(3, title="proprietary stuff in OpenSpades")),
+            },
+        )
+        added, _ = run_it(github)
+        self.assertEqual(added, {1: "backlog", 2: "backlog", 3: "issues"})

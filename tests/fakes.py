@@ -106,7 +106,15 @@ def on_boards(content, on=(), removed=()):
 
 class FakeGitHub:
     def __init__(
-        self, prs=(), issues=(), items=(), nodes=None, pulls=(), text=LIST, at=None
+        self,
+        prs=(),
+        issues=(),
+        items=(),
+        nodes=None,
+        pulls=(),
+        text=LIST,
+        at=None,
+        labelled=(),
     ):
         at = at or "2026-12-13T11:00:00Z"
         self.files = {
@@ -121,6 +129,7 @@ class FakeGitHub:
         self.statuses = []
         self.calls = []
         self.fork = True  # the token's account has a fork of nixkeeper
+        self.labelled = list(labelled)  # numbers with the team's label
 
     def get(self, url):
         return self.files[url]
@@ -165,6 +174,9 @@ class FakeGitHub:
         self.calls.append((method, path, body))
         if path == "/user":
             return {"login": "bot"}
+        if path.startswith("/search/issues?"):
+            assert "6.topic%3A%20games" in path, path
+            return {"items": [{"number": n} for n in self.labelled]}
         if path == "/repos/bot/nixkeeper":
             if not self.fork:
                 raise Unavailable("404", 404)

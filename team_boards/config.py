@@ -44,6 +44,8 @@ class Team:
         project: The board's number (github.com/orgs/<org>/projects/<n>).
         columns: Its board's columns.
         ignored: Attributes never proposed for the list.
+        label: A nixpkgs label people give the team's PRs and issues by
+            hand: any open one with it is the team's too.
     """
 
     list: str
@@ -51,10 +53,11 @@ class Team:
     project: int
     columns: Columns = Columns()
     ignored: frozenset = frozenset()
+    label: str = None
 
 
 TEAMS = {
-    "gaming": Team(list="gaming", org="NixOS", project=124),
+    "gaming": Team(list="gaming", org="NixOS", project=124, label="6.topic: games"),
 }
 
 # The token's environment variable: a classic token with the project scope

@@ -3,6 +3,8 @@
 Its columns are its Status field's options.
 """
 
+import urllib.parse
+
 from .config import NIXPKGS
 
 # What the board needs to know of a PR or an issue: whether it's open, when
@@ -90,6 +92,9 @@ mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
 
 # PRs and issues asked about in one query.
 BATCH = 25
+# The search API's pages: 100 results each, 1,000 in all.
+SEARCH_PAGE = 100
+SEARCH_PAGES = 10
 
 
 def state(node):
@@ -196,6 +201,21 @@ def items(github, team):
                 "items": found,
             }
         after = page["endCursor"]
+
+
+def labelled(github, label):
+    """Return the numbers of nixpkgs' open PRs and issues with a label."""
+    query = urllib.parse.quote(f'repo:{NIXPKGS} is:open label:"{label}"')
+    found = set()
+    for page in range(1, SEARCH_PAGES + 1):
+        answer = github.rest(
+            "GET",
+            f"/search/issues?q={query}&per_page={SEARCH_PAGE}&page={page}",
+        )
+        found |= {x["number"] for x in answer["items"]}
+        if len(answer["items"]) < SEARCH_PAGE:
+            break
+    return found
 
 
 def addable(github, project, numbers):
