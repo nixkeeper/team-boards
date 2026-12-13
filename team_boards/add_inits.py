@@ -1,0 +1,209 @@
+"""Propose the new packages on a team's board for its nixkeeper list.
+
+The board's Done column has the team's merged PRs. Those titled
+"foo: init at 1.0" add a package; once nixos-unstable has it (nixkeeper's
+sync checks the lists against that channel), it's proposed for the list in
+one PR to nixkeeper, opened from the token's fork of it. A person merges
+it, or closes it: the attributes of a PR closed without merging aren't
+proposed again. The team's ignored attributes never are.
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+
+from . import board, config, lists, titles
+from .github import Unavailable
+
+# Hidden in the PR's description: the attributes it proposes.
+MARKER = re.compile(r"<!-- team-boards: (\S+) attrs=([^ ]*) -->")
+FILE = "package-lists/{}.nix"
+
+# nixos-unstable's attributes, without aliases (as the package index has
+# them): which of the names (NAMES, a JSON list) it has.
+EXISTS = """
+let
+  pkgs = import (builtins.fetchTarball (builtins.getEnv "CHANNEL")) {
+    system = "x86_64-linux";
+    config = { allowAliases = false; allowUnfree = true; };
+    overlays = [ ];
+  };
+  inherit (pkgs) lib;
+  names = builtins.fromJSON (builtins.getEnv "NAMES");
+  has = n: (builtins.tryEval (lib.hasAttrByPath (lib.splitString "." n) pkgs)).value;
+in
+builtins.filter has names
+"""
+
+
+def in_channel(names):
+    """Return which of names nixos-unstable has, with nix eval."""
+    if not names:
+        return set()
+    out = subprocess.run(
+        ["nix", "eval", "--impure", "--json", "--expr", EXISTS],
+        env={
+            **os.environ,
+            "CHANNEL": config.CHANNEL_URL,
+            "NAMES": json.dumps(sorted(names)),
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return set(json.loads(out))
+
+
+def branch(team):
+    """Return the fork's branch for a team's proposals."""
+    return f"team-boards/{team.list}"
+
+
+def proposals(github, login, team):
+    """Return the bot's PRs to nixkeeper for a team, open and closed.
+
+    Returns:
+        (the open one or None, the attributes of those closed unmerged).
+    """
+    head = f"{login}:{branch(team)}"
+    pulls = github.rest("GET", f"/repos/{config.NIXKEEPER}/pulls?head={head}&state=all")
+    open_pr, rejected = None, set()
+    for pr in pulls:
+        m = MARKER.search(pr.get("body") or "")
+        attrs = set(filter(None, m.group(2).split(","))) if m else set()
+        if pr["state"] == "open":
+            open_pr = (pr, attrs)
+        elif not pr.get("merged_at"):
+            rejected |= attrs
+    return open_pr, rejected
+
+
+def describe(team, found):
+    """Return a proposal's title and description.
+
+    Args:
+        found: {attribute: the init PR's number}.
+    """
+    names = sorted(found)
+    shown = ", ".join(names) if len(names) <= 3 else f"{len(names)} packages"
+    title = f"package-lists: add {shown} to {team.list}"
+    lines = [
+        f"New packages from the {team.list} team's board "
+        f"(https://github.com/orgs/{team.org}/projects/{team.project}), "
+        "merged and on nixos-unstable:",
+        "",
+        *(f"- `{a}`: NixOS/nixpkgs#{found[a]}" for a in names),
+        "",
+        "Opened by nixkeeper/team-boards. Close it to leave these out: "
+        "they won't be proposed again.",
+        "",
+        f"<!-- team-boards: {team.list} attrs={','.join(names)} -->",
+    ]
+    return title, "\n".join(lines)
+
+
+def publish(github, login, team, found, open_pr):
+    """Open or update the proposal: the fork's branch, then the PR."""
+    fork = f"{login}/{config.NIXKEEPER.split('/')[1]}"
+    name = branch(team)
+    path = FILE.format(team.list)
+    # The fork's main, up to date; the branch, made again from it.
+    github.rest("POST", f"/repos/{fork}/merge-upstream", {"branch": "main"})
+    main = github.rest("GET", f"/repos/{fork}/git/ref/heads/main")["object"]["sha"]
+    try:
+        github.rest("GET", f"/repos/{fork}/git/ref/heads/{name}")
+        github.rest(
+            "PATCH",
+            f"/repos/{fork}/git/refs/heads/{name}",
+            {"sha": main, "force": True},
+        )
+    except Unavailable as e:
+        if e.code != 404:
+            raise
+        github.rest(
+            "POST",
+            f"/repos/{fork}/git/refs",
+            {"ref": f"refs/heads/{name}", "sha": main},
+        )
+    current = github.rest("GET", f"/repos/{fork}/contents/{path}?ref={name}")
+    text = base64.b64decode(current["content"]).decode()
+    title, body = describe(team, found)
+    github.rest(
+        "PUT",
+        f"/repos/{fork}/contents/{path}",
+        {
+            "message": title,
+            "content": base64.b64encode(lists.add(text, found).encode()).decode(),
+            "sha": current["sha"],
+            "branch": name,
+        },
+    )
+    if open_pr:
+        number = open_pr[0]["number"]
+        github.rest(
+            "PATCH",
+            f"/repos/{config.NIXKEEPER}/pulls/{number}",
+            {"title": title, "body": body},
+        )
+        return number
+    pr = github.rest(
+        "POST",
+        f"/repos/{config.NIXKEEPER}/pulls",
+        {
+            "title": title,
+            "body": body,
+            "head": f"{login}:{name}",
+            "base": "main",
+            "maintainer_can_modify": True,
+        },
+    )
+    return pr["number"]
+
+
+def run(github, team, apply=False, exists=in_channel, log=print):
+    """Propose the board's merged init PRs' packages for the team's list.
+
+    Args:
+        apply: Open or update the PR; otherwise only say what it'd have.
+        exists: Which of some names nixos-unstable has.
+
+    Returns:
+        {attribute: init PR number}: what's proposed.
+    """
+    listed = lists.attrs(github.get_text(config.list_url(team.list)))
+    lowered = {a.lower() for a in listed}
+    _, items = board.items(github, team)
+    found = {}
+    for item in items:
+        if item["status"] != team.done or not item["merged"]:
+            continue
+        for name in titles.inits(item["title"]):
+            if name.lower() not in lowered and name not in team.ignored:
+                found.setdefault(name, item["number"])
+    login = github.rest("GET", "/user")["login"]
+    open_pr, rejected = proposals(github, login, team)
+    found = {a: n for a, n in found.items() if a not in rejected}
+    present = exists(set(found))
+    waiting = sorted(set(found) - present)
+    found = {a: n for a, n in found.items() if a in present}
+    log(
+        f"{team.list}: {len(found)} new packages to propose"
+        + (f"; not on nixos-unstable yet: {', '.join(waiting)}" if waiting else "")
+        + (f"; left out (closed unmerged): {len(rejected)}" if rejected else "")
+    )
+    for a in sorted(found):
+        log(f"  {a} (NixOS/nixpkgs#{found[a]})")
+    if open_pr and open_pr[1] == set(found):
+        log(f"  already proposed: {config.NIXKEEPER}#{open_pr[0]['number']}")
+        return found
+    if not found:
+        if open_pr:
+            number = open_pr[0]["number"]
+            log(f"  nothing new; {config.NIXKEEPER}#{number} stays open")
+        return found
+    if apply:
+        number = publish(github, login, team, found, open_pr)
+        log(f"  proposed: https://github.com/{config.NIXKEEPER}/pull/{number}")
+    return found

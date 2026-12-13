@@ -1,0 +1,45 @@
+name: "Boards: propose new packages"
+
+# Daily: proposes the new packages on each team's board (merged init PRs in
+# its Done column, once on nixos-unstable) for its nixkeeper list, in one PR
+# to nixkeeper from the bot's fork (team_boards/add_inits.py). Needs the
+# BOARD_TOKEN secret: the bot account's classic token (project and
+# public_repo scopes), and its fork of nixkeeper/nixkeeper.
+
+on:
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Open or update the PR (otherwise only list them)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: add-inits
+  cancel-in-progress: false
+
+permissions:
+  contents: read  # the token below does the writing
+
+jobs:
+  add-inits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Nix: which packages nixos-unstable has (nix eval).
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Propose the teams' new packages
+        env:
+          BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          if [ "$APPLY" = true ]; then set -- --apply; fi
+          python3 -m team_boards add-inits "$@"

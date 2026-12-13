@@ -1,0 +1,40 @@
+name: "Boards: add PRs"
+
+# Hourly: adds each team's open nixpkgs PRs to its GitHub project board
+# (team_boards/add_prs.py), at most MAX_ADDS a run. Needs the BOARD_TOKEN
+# secret: the bot account's classic token (project and public_repo scopes).
+
+on:
+  schedule:
+    - cron: '27 * * * *'  # hourly, after the PR digest's run
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Add them (otherwise only list them)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: add-prs
+  cancel-in-progress: false
+
+permissions:
+  contents: read  # the token below does the writing
+
+jobs:
+  add-prs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner's Python 3: the code uses the standard library only.
+      - name: Add the teams' PRs to their boards
+        env:
+          BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          if [ "$APPLY" = true ]; then set -- --apply; fi
+          python3 -m team_boards add-prs "$@"

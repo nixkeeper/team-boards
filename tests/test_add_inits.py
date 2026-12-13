@@ -1,0 +1,100 @@
+import base64
+import unittest
+
+from team_boards import add_inits, config
+from tests.fakes import FakeGitHub, item
+
+TEAM = config.TEAMS["gaming"]
+DONE = TEAM.done
+
+
+def run_it(github, present=None, apply=True):
+    exists = (lambda names: set(names)) if present is None else (lambda _: set(present))
+    return add_inits.run(github, TEAM, apply=apply, exists=exists, log=lambda *_: None)
+
+
+def pull(number, state, attrs, merged=False):
+    return {
+        "number": number,
+        "state": state,
+        "merged_at": "2026-12-01T00:00:00Z" if merged else None,
+        "body": f"x\n<!-- team-boards: gaming attrs={','.join(attrs)} -->",
+    }
+
+
+class AddInits(unittest.TestCase):
+    def test_merged_inits_in_done(self):
+        github = FakeGitHub(
+            items=[
+                item(1, "newgame: init at 1.0", DONE, merged=True),
+                item(2, "other{,-server}: init at 2", DONE, merged=True),
+                item(3, "notmerged: init at 1", DONE, merged=False),
+                item(4, "backlog: init at 1", "📋 Backlog", merged=True),
+                item(5, "abuse: init at 1", DONE, merged=True),  # listed already
+                item(6, "wesnoth: 1 -> 2", DONE, merged=True),
+            ]
+        )
+        self.assertEqual(run_it(github), {"newgame": 1, "other": 2, "other-server": 2})
+
+    def test_waits_for_the_channel(self):
+        github = FakeGitHub(items=[item(1, "newgame: init at 1.0", DONE, merged=True)])
+        self.assertEqual(run_it(github, present=[]), {})
+        self.assertFalse([c for c in github.calls if c[0] != "GET"])
+
+    def test_not_what_was_closed_unmerged(self):
+        github = FakeGitHub(
+            items=[
+                item(1, "newgame: init at 1.0", DONE, merged=True),
+                item(2, "kept: init at 1.0", DONE, merged=True),
+            ],
+            pulls=[pull(3, "closed", ["newgame"])],
+        )
+        self.assertEqual(run_it(github), {"kept": 2})
+
+    def test_opens_the_pr(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        run_it(github)
+        put = next(c for c in github.calls if c[0] == "PUT")
+        self.assertEqual(
+            put[1], "/repos/bot/nixkeeper/contents/package-lists/gaming.nix"
+        )
+        text = base64.b64decode(put[2]["content"]).decode()
+        self.assertIn('  "joycond"\n  "newgame"\n  "wesnoth"\n', text)
+        self.assertEqual(put[2]["branch"], "team-boards/gaming")
+        opened = next(
+            c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")
+        )
+        self.assertEqual(opened[2]["head"], "bot:team-boards/gaming")
+        self.assertEqual(opened[2]["title"], "package-lists: add newgame to gaming")
+        self.assertIn("NixOS/nixpkgs#9", opened[2]["body"])
+        self.assertIn("attrs=newgame -->", opened[2]["body"])
+
+    def test_an_open_pr_with_the_same_packages_stays(self):
+        github = FakeGitHub(
+            items=[item(1, "newgame: init at 1.0", DONE, merged=True)],
+            pulls=[pull(5, "open", ["newgame"])],
+        )
+        run_it(github)
+        self.assertFalse([c for c in github.calls if c[0] != "GET"])
+
+    def test_an_open_pr_is_updated(self):
+        github = FakeGitHub(
+            items=[
+                item(1, "newgame: init at 1.0", DONE, merged=True),
+                item(2, "kept: init at 1.0", DONE, merged=True),
+            ],
+            pulls=[pull(5, "open", ["newgame"])],
+        )
+        run_it(github)
+        self.assertIn(
+            ("PATCH", f"/repos/{config.NIXKEEPER}/pulls/5"),
+            [c[:2] for c in github.calls],
+        )
+        self.assertFalse(
+            [c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")]
+        )
+
+    def test_a_dry_run_changes_nothing(self):
+        github = FakeGitHub(items=[item(1, "newgame: init at 1.0", DONE, merged=True)])
+        self.assertEqual(run_it(github, apply=False), {"newgame": 1})
+        self.assertFalse([c for c in github.calls if c[0] != "GET"])

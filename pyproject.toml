@@ -1,0 +1,15 @@
+# Settings for ruff (`nix fmt`, and the lint check); the code needs nothing
+# installed but Python's standard library (and Nix, for add-inits).
+[project]
+name = "nixkeeper-team-boards"
+version = "0.1.0"
+description = "Keep nixpkgs teams' GitHub project boards in step with nixkeeper's lists."
+license = "MIT"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 88  # Python's standard (Black / ruff default)
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear, pyupgrade, simplify, isort
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]
