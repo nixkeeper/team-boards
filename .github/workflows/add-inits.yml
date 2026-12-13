@@ -2,7 +2,8 @@ name: "Boards: propose new packages"
 
 # Daily: proposes the new packages on each team's board (merged init PRs in
 # its Done column) and those in its desktop category (Game), once in the
-# nixpkgs nixkeeper pins, for its nixkeeper list, in one PR
+# nixpkgs nixkeeper pins, and those ticked in its candidates issue here
+# (which it updates: team_boards/candidates.py), for its nixkeeper list, in one PR
 # to nixkeeper (team_boards/add_inits.py). Needs the BOARD_TOKEN secret: a
 # classic token (project and public_repo scopes) of an account that can
 # edit the boards (README.md, Setup).

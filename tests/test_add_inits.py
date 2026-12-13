@@ -29,6 +29,7 @@ def run_it(github, present=None, apply=True, games=()):
         apply=apply,
         exists=exists,
         categorized=lambda: set(games),
+        suggest=dict,
         log=lambda *_: None,
     )
 
@@ -153,6 +154,7 @@ class AddInits(unittest.TestCase):
             TEAM,
             exists=lambda _: {"obs-studio-plugins.obs-aitum-stream-suite"},
             categorized=set,
+            suggest=dict,
             log=lines.append,
         )
         self.assertEqual(found, {})

@@ -115,6 +115,8 @@ class FakeGitHub:
         text=LIST,
         at=None,
         labelled=(),
+        merged=(),
+        here=(),
     ):
         at = at or "2026-12-13T11:00:00Z"
         self.files = {
@@ -130,6 +132,8 @@ class FakeGitHub:
         self.calls = []
         self.fork = True  # the token's account has a fork of nixkeeper
         self.labelled = list(labelled)  # numbers with the team's label
+        self.merged = list(merged)  # (number, title): merged, with the label
+        self.here = list(here)  # this repository's open issues
 
     def get(self, url):
         return self.files[url]
@@ -176,7 +180,20 @@ class FakeGitHub:
             return {"login": "bot"}
         if path.startswith("/search/issues?"):
             assert "6.topic%3A%20games" in path, path
+            if "is%3Amerged" in path:
+                return {"items": [{"number": n, "title": t} for n, t in self.merged]}
             return {"items": [{"number": n} for n in self.labelled]}
+        if path.startswith(f"/repos/{config.HOME}/issues?"):
+            return self.here
+        if path.startswith(f"/repos/{config.HOME}/issues/"):
+            number = int(path.rsplit("/", 1)[1])
+            found = next(i for i in self.here if i["number"] == number)
+            if method == "PATCH":
+                found["body"] = body["body"]
+            return found
+        if path == f"/repos/{config.HOME}/issues" and method == "POST":
+            self.here.append({"number": 3, **body})
+            return {"number": 3}
         if path == "/repos/bot/nixkeeper":
             if not self.fork:
                 raise Unavailable("404", 404)

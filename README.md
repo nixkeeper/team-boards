@@ -49,6 +49,19 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   its packages out for good; `ignored` in
   [`team_boards/config.py`](team_boards/config.py) does the same for any
   package.
+- **Keeps a checklist of candidates** (in the same daily run): one issue in
+  this repository, "Gaming list: candidates", with the packages that look
+  like the team's but aren't on its list: named in a merged nixpkgs PR
+  labelled `6.topic: games`, or with a description about games (`game`,
+  `emulator`, `roguelike`...). Each has two tick boxes, the second below the
+  first:
+  - **the package's own box** adds it: it goes in the next proposal PR,
+    until that's merged;
+  - **"not for the list"** leaves it out for good.
+
+  Decided packages leave the checklist (what was decided stays in the
+  issue, hidden), and new ones join it. Ticking needs write access to this
+  repository.
 
 Run by hand, it only says what it would change: `--apply` makes the
 changes, as the workflows do.

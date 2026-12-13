@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 NIXPKGS = "NixOS/nixpkgs"
 NIXKEEPER = "nixkeeper/nixkeeper"
+# This repository: the teams' candidates issues are here.
+HOME = "nixkeeper/team-boards"
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,10 @@ class Team:
         category: A desktop entry category ("Game"): the packages in
             pkgs/by-name whose desktop entry has it are proposed for the
             list too.
+        words: A regex of the team's words: the packages in pkgs/by-name
+            whose description has one are candidates for its list, in an
+            issue where people tick them (candidates.py), with those named
+            in merged PRs with its label.
     """
 
     list: str
@@ -58,6 +64,7 @@ class Team:
     ignored: frozenset = frozenset()
     label: str = None
     category: str = None
+    words: str = None
 
 
 TEAMS = {
@@ -67,9 +74,48 @@ TEAMS = {
         project=124,
         label="6.topic: games",
         category="Game",
-        # In the Game category but not for the list: a CNC tool and a
-        # zoomable desktop.
-        ignored=frozenset({"ugs", "eaglemode"}),
+        words=r"\b(games?|gaming|roguelike|roguelite|platformer|shooter|arcade|"
+        r"puzzle|rpg|mmorpg|emulator|speedrun\w*|modding|mod manager)\b",
+        ignored=frozenset(
+            {
+                # In the Game category but not for the list: a CNC tool and
+                # a zoomable desktop.
+                "ugs",
+                "eaglemode",
+                # Candidates reviewed by hand on 2026-12-13 and left out.
+                "SDL2",
+                "aeolus",
+                "anki",
+                "anki-bin",
+                "anki-sync-server",
+                "ankiAddons.anki-connect",
+                "ankiAddons.puppy-reinforcement",
+                "ankiAddons.review-heatmap",
+                "anytone-emu",
+                "bigquery-emulator",
+                "bochs",
+                "dynamips",
+                "eigen2",
+                "electron",
+                "electron-bin",
+                "em100",
+                "gcstar",
+                "lambda-delta",
+                "lc3tools",
+                "libpq",
+                "libslirp",
+                "oberon-risc-emu",
+                "pnpm_10",
+                "pw3270",
+                "setbfree",
+                "shairport-sync",
+                "squeezelite",
+                "thumbdrives",
+                "tilem",
+                "unicorn",
+                "uxn",
+            }
+        ),
     ),
 }
 
