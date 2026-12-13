@@ -20,6 +20,7 @@ class Columns:
             ("12.approved-by: package-maintainer").
         issues: Issues.
         done: Merged PRs (the board's own workflows put them there).
+        legacy: Old PRs a person set aside: never moved out.
     """
 
     backlog: str = "📋 Backlog"
@@ -30,6 +31,7 @@ class Columns:
     maintainer: str = "☑️ Approved by maintainer"
     issues: str = "Issues"
     done: str = "✅ Done"
+    legacy: str = "📜 Legacy Backlog"
 
 
 @dataclass(frozen=True)

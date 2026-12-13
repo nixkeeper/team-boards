@@ -14,7 +14,7 @@ board moves on when it gets a review (In review), an approvals label
 (Approvals) or a package maintainer's approval (Approved by maintainer):
 forward only, and only when that came after the item was last changed, so
 moving it back by hand sticks. Drafts aren't moved, and nothing is moved
-out of Done or Issues.
+out of Done, Issues or Legacy Backlog.
 """
 
 import re
@@ -104,7 +104,7 @@ def move_to(item, columns, backfill=False):
     """
     if item["kind"] != "pr" or not item["open"] or item["archived"] or item["draft"]:
         return None
-    if item["status"] in (columns.done, columns.issues):
+    if item["status"] in (columns.done, columns.issues, columns.legacy):
         return None
     review = review_column(item)
     if not review:

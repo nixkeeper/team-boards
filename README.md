@@ -23,7 +23,8 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
     (`12.approvals: 1`), ☑️ Approved by maintainer once a package maintainer
     approves it (`12.approved-by: package-maintainer`). Forward only, and
     only when that came after the item was last changed, so moving one back
-    by hand sticks. Nothing is moved out of ✅ Done or Issues;
+    by hand sticks. Nothing is moved out of ✅ Done, Issues or 📜 Legacy
+    Backlog;
   - **once only:** a PR or issue already on the board (archived included)
     or ever taken off it isn't added again, so taking one off keeps it off.
     At most 50 are added a run.

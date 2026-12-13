@@ -200,7 +200,7 @@ class Moving(unittest.TestCase):
         )
         self.assertIn(("ITEM_3", COLUMNS[C.maintainer]), statuses)
 
-    def test_never_back_or_from_done_or_issues(self):
+    def test_never_back_or_from_done_issues_or_legacy(self):
         moved, _ = self.moved(
             item(pr(1, reviews=[("x", self.LATER)]), C.approvals),
             item(pr(2, reviews=[("x", self.LATER)]), C.done),
@@ -209,6 +209,14 @@ class Moving(unittest.TestCase):
             item(pr(5, reviews=[("x", self.LATER)]), archived=True),
             item(issue(6)),
             item(pr(7, draft=True, reviews=[("x", self.LATER)]), C.drafts),
+            item(
+                pr(
+                    8,
+                    labels=["12.approvals: 1"],
+                    labeled={"12.approvals: 1": self.LATER},
+                ),
+                C.legacy,
+            ),
         )
         self.assertEqual(moved, {})
 
