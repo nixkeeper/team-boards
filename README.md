@@ -55,8 +55,10 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
 - **Keeps a checklist of candidates** (in the same daily run): one issue in
   this repository, "Gaming list: candidates", with the packages that look
   like the team's but aren't on its list: named in a merged nixpkgs PR
-  labelled `6.topic: games`, or with a description about games (`game`,
-  `emulator`, `roguelike`...). Each has two tick boxes, the second below the
+  labelled `6.topic: games`, with a description about games (`game`,
+  `emulator`, `roguelike`...), or in the Games category of
+  [nixsoftware.org](https://nixsoftware.org), whose categories come from
+  the AppStream data packages install. Each has two tick boxes, the second below the
   first:
   - **the package's own box** adds it: it goes in the next proposal PR,
     until that's merged;

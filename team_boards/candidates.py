@@ -2,9 +2,10 @@
 
 Each day add-inits looks for packages that seem to be the team's but aren't
 on its list: named in the title of a merged nixpkgs PR with the team's
-label, or in pkgs/by-name with a description in the team's words ("game",
-"emulator"). They're kept in one issue in this repository, each with two
-tick boxes, the second one indented below the first:
+label, in pkgs/by-name with a description in the team's words ("game",
+"emulator"), or in the team's category on nixsoftware.org. They're kept
+in one issue in this repository, each with two tick boxes, the second one
+indented below the first:
 
     - [ ] `foo`: what it is
       - [ ] not for the list
@@ -44,6 +45,9 @@ DESCRIPTION = re.compile(r'description\s*=\s*"([^"]*)"')
 # The most merged labelled PRs read (GitHub's search gives at most 1,000).
 SEARCH_PAGE = 100
 SEARCH_PAGES = 10
+# nixsoftware.org's category, read 100 packages a page, 50 pages at most.
+CATALOG_PAGE = 100
+CATALOG_PAGES = 50
 # The most candidates shown at once; the rest wait for a later day.
 MAX_SHOWN = 150
 
@@ -133,13 +137,39 @@ def info(rev, names, exists):
     return {n: v for n, v in json.loads(out).items() if v is not None}
 
 
+def catalogued(github, category):
+    """Return the packages nixsoftware.org has in a category ("games") for
+    nixos-unstable, by attribute path. Its categories come from the
+    AppStream data packages install (nixos-appstream-data)."""
+    ids = {
+        c["name"]: c["id"]
+        for c in github.get(f"{config.NIXSOFTWARE}/filters/categories")["data"]
+    }
+    found = set()
+    for page in range(1, CATALOG_PAGES + 1):
+        # Each page's own URL: the API's "next" link drops the filters.
+        answer = github.get(
+            f"{config.NIXSOFTWARE}/packages?channel=unstable"
+            f"&category_id={ids[category]}&per_page={CATALOG_PAGE}&page={page}"
+        )
+        found |= {p["attr_path"] for p in answer["data"]}
+        if len(answer["data"]) < CATALOG_PAGE:
+            break
+    return found
+
+
 def find(github, team, rev, root, exists):
     """Return the team's candidates, as {name: {"d", "h", "why"}}: every
     package the signals name (listed ones included; review() leaves out
     what it must)."""
     by_pr = labelled(github, team.label) if team.label else {}
     by_words = described(root, team.words) if team.words else {}
-    names = {n for n in set(by_pr) | set(by_words) if not n.startswith("nixosTests.")}
+    by_catalog = catalogued(github, team.catalog) if team.catalog else set()
+    names = {
+        n
+        for n in set(by_pr) | set(by_words) | by_catalog
+        if not n.startswith("nixosTests.")
+    }
     found = {}
     for name, v in info(rev, names, exists).items():
         why = []
@@ -149,6 +179,8 @@ def find(github, team, rev, root, exists):
             why.append(f"named in {shown} (labelled)")
         if name in by_words:
             why.append(f"its description says “{by_words[name]}”")
+        if name in by_catalog:
+            why.append(f"nixsoftware.org lists it under {team.catalog}")
         found[name] = {
             "d": " ".join(v["d"].split()),
             "h": v["h"],

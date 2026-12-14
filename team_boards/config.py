@@ -4,6 +4,9 @@ from dataclasses import dataclass
 
 NIXPKGS = "NixOS/nixpkgs"
 NIXKEEPER = "nixkeeper/nixkeeper"
+# nixsoftware.org's API: a catalog of nixpkgs, with categories from the
+# AppStream data packages install.
+NIXSOFTWARE = "https://api.nixsoftware.org/api/v1"
 # This repository: the teams' candidates issues are here.
 HOME = "nixkeeper/team-boards"
 
@@ -55,6 +58,8 @@ class Team:
             whose description has one are candidates for its list, in an
             issue where people tick them (candidates.py), with those named
             in merged PRs with its label.
+        catalog: A category on nixsoftware.org ("games"): its packages are
+            candidates too.
     """
 
     list: str
@@ -65,6 +70,7 @@ class Team:
     label: str = None
     category: str = None
     words: str = None
+    catalog: str = None
 
 
 TEAMS = {
@@ -74,6 +80,7 @@ TEAMS = {
         project=124,
         label="6.topic: games",
         category="Game",
+        catalog="games",
         words=r"\b(games?|gaming|roguelike|roguelite|platformer|shooter|arcade|"
         r"puzzle|rpg|mmorpg|emulator|speedrun\w*|modding|mod manager)\b",
         ignored=frozenset(

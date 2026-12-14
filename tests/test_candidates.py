@@ -170,6 +170,29 @@ class Proposal(unittest.TestCase):
 
 
 class Signals(unittest.TestCase):
+    def test_nixsoftware_category(self):
+        api = config.NIXSOFTWARE
+        first = f"{api}/packages?channel=unstable&category_id=2&per_page=100&page=1"
+        second = f"{api}/packages?channel=unstable&category_id=2&per_page=100&page=2"
+        github = FakeGitHub()
+        github.files.update(
+            {
+                f"{api}/filters/categories": {
+                    "data": [{"id": 1, "name": "media"}, {"id": 2, "name": "games"}]
+                },
+                # A full page, its "next" link without the filters, as the API's.
+                first: {
+                    "data": [{"attr_path": f"game{i}"} for i in range(99)]
+                    + [{"attr_path": "kdePackages.kpat"}],
+                    "links": {"next": f"{api}/packages?page=2"},
+                },
+                second: {"data": [{"attr_path": "vbam"}], "links": {"next": None}},
+            }
+        )
+        found = candidates.catalogued(github, "games")
+        self.assertEqual(len(found), 101)
+        self.assertLessEqual({"kdePackages.kpat", "vbam"}, found)
+
     def test_descriptions(self):
         with tempfile.TemporaryDirectory() as root:
             for name, description in {
