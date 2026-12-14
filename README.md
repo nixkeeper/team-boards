@@ -43,12 +43,15 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   `foo{,-server}: init at 1.0`) add a package, and so does any package in
   nixpkgs' `pkgs/by-name` whose desktop entry is in the team's category
   (`Game`), however it got there. Once the nixpkgs nixkeeper's
-  `flake.lock` pins has it (nixkeeper's CI checks the lists against that), it's proposed in one PR to nixkeeper, opened from the account's fork (or a
-  branch of nixkeeper) and
-  updated as more arrive. A person merges it. Closing it unmerged leaves
-  its packages out for good; `ignored` in
+  `flake.lock` pins has it (nixkeeper's CI checks the lists against that),
+  it's proposed in one PR to nixkeeper, opened from the account's fork (or
+  a branch of nixkeeper) and updated as more arrive. A person merges it.
+  Closing it unmerged leaves its packages out for good; `ignored` in
   [`team_boards/config.py`](team_boards/config.py) does the same for any
-  package.
+  package. When the newest nixos-unstable has a package the pinned one
+  doesn't yet, the PR updates nixpkgs in `flake.lock` too, unless that
+  nixos-unstable drops a listed package (nixkeeper's weekly update deals
+  with those).
 - **Keeps a checklist of candidates** (in the same daily run): one issue in
   this repository, "Gaming list: candidates", with the packages that look
   like the team's but aren't on its list: named in a merged nixpkgs PR

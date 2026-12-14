@@ -1,6 +1,7 @@
 """A GitHub of the tests' making."""
 
 import base64
+import json
 import re
 
 from team_boards import config
@@ -102,6 +103,27 @@ def on_boards(content, on=(), removed=()):
     nodes = {"nodes": [{"project": p and {"id": p}} for p in removed]}
     on_nodes = {"nodes": [{"project": {"id": p}} for p in on]}
     return {**content, "projectItems": on_nodes, "removed": nodes}
+
+
+# nixkeeper's flake.lock, as Nix writes it.
+LOCK = (
+    json.dumps(
+        {
+            "nodes": {
+                "nixpkgs": {
+                    "locked": {"rev": "old", "lastModified": 1, "type": "github"},
+                    "original": {"ref": "nixos-unstable", "type": "github"},
+                },
+                "root": {"inputs": {"nixpkgs": "nixpkgs"}},
+            },
+            "root": "root",
+            "version": 7,
+        },
+        indent=2,
+        sort_keys=True,
+    )
+    + "\n"
+)
 
 
 class FakeGitHub:
@@ -207,6 +229,8 @@ class FakeGitHub:
             return {"object": {"sha": "MAIN"}}
         if path.endswith("/git/ref/heads/team-boards/gaming"):
             raise Unavailable("404", 404)
+        if "/contents/flake.lock" in path and method == "GET":
+            return {"content": base64.b64encode(LOCK.encode()).decode(), "sha": "L"}
         if "/contents/" in path and method == "GET":
             return {
                 "content": base64.b64encode(self.text.encode()).decode(),

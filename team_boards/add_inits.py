@@ -11,6 +11,7 @@ proposed again. The team's ignored attributes never are.
 """
 
 import base64
+import datetime
 import functools
 import json
 import os
@@ -51,11 +52,68 @@ builtins.filter has names
 """
 
 
+def nixpkgs_node(lock):
+    """Return nixpkgs' node in a flake.lock (parsed): the root's input."""
+    return lock["nodes"][lock["nodes"]["root"]["inputs"]["nixpkgs"]]
+
+
 def pinned(github):
     """Return the nixpkgs revision nixkeeper's flake.lock on main pins."""
-    lock = json.loads(github.get_text(config.LOCK_URL))
-    node = lock["nodes"]["root"]["inputs"]["nixpkgs"]
-    return lock["nodes"][node]["locked"]["rev"]
+    return nixpkgs_node(json.loads(github.get_text(config.LOCK_URL)))["locked"]["rev"]
+
+
+def newest(github):
+    """Return the newest commit of the branch nixkeeper's nixpkgs follows
+    (nixos-unstable), as flake.lock's "locked" has it, fetched by Nix."""
+    original = nixpkgs_node(json.loads(github.get_text(config.LOCK_URL)))["original"]
+    url = f"github:{original['owner']}/{original['repo']}/{original['ref']}"
+    out = json.loads(
+        subprocess.run(
+            ["nix", "flake", "prefetch", "--json", url],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    return {**out["locked"], "narHash": out["hash"]}
+
+
+def bumped(text, locked):
+    """Return a flake.lock's text with nixpkgs locked at another commit."""
+    lock = json.loads(text)
+    nixpkgs_node(lock)["locked"] = locked
+    return json.dumps(lock, indent=2, sort_keys=True) + "\n"
+
+
+def bump(waiting, listed, exists, latest, exists_at, log):
+    """Return the newer nixpkgs to pin in the proposal, or None: the newest
+    nixos-unstable, when it has some of the packages waiting for the pin
+    and still has every listed one the pin has (removing them is the
+    weekly update's work, in nixkeeper).
+
+    Args:
+        waiting: Names the pinned nixpkgs lacks.
+        listed: The list's attributes.
+        exists: Which of some names the pinned nixpkgs has.
+        latest: Returns the newest nixos-unstable's "locked", as newest().
+        exists_at: Returns a revision's exists, as in_nixpkgs takes it.
+
+    Returns:
+        (its "locked", the waiting names it has), or None.
+    """
+    locked = latest()
+    at = exists_at(locked["rev"])
+    ready = at(set(waiting))
+    if not ready:
+        return None
+    gone = exists(set(listed)) - at(set(listed))
+    if gone:
+        log(
+            f"  nixos-unstable {locked['rev'][:12]} has {', '.join(sorted(ready))}, "
+            f"but not {', '.join(sorted(gone))} (listed): left for the weekly update"
+        )
+        return None
+    return locked, ready
 
 
 # A desktop entry's categories, in Nix (makeDesktopItem's
@@ -175,6 +233,11 @@ def proposals(github, owner, team):
     return open_pr, rejected
 
 
+def day(timestamp):
+    """Return a Unix time's UTC day, as 2026-12-09."""
+    return datetime.datetime.fromtimestamp(timestamp, datetime.UTC).date().isoformat()
+
+
 def why(team, reason):
     """Return why a package is proposed, from its reason in found: an init
     PR's number, None for the desktop category, or the issue it was ticked in."""
@@ -185,11 +248,12 @@ def why(team, reason):
     return f"{config.NIXPKGS}#{reason}"
 
 
-def describe(team, found):
+def describe(team, found, newer=None):
     """Return a proposal's title and description.
 
     Args:
         found: {attribute: why it's proposed, as why() takes it}.
+        newer: nixpkgs' "locked" the proposal pins too, or None.
     """
     names = sorted(found)
     shown = ", ".join(names) if len(names) <= 3 else f"{len(names)} packages"
@@ -208,6 +272,16 @@ def describe(team, found):
         "",
         *(f"- `{a}`: {why(team, found[a])}" for a in names),
         "",
+        *(
+            [
+                "It updates nixpkgs in flake.lock too, to the newest nixos-unstable "
+                f"({newer['rev'][:12]}, {day(newer['lastModified'])}): the pinned "
+                "one doesn't have some of these yet.",
+                "",
+            ]
+            if newer
+            else []
+        ),
         "Opened by nixkeeper/team-boards. Close it to leave these out: "
         "they won't be proposed again.",
         "",
@@ -216,11 +290,12 @@ def describe(team, found):
     return title, "\n".join(lines)
 
 
-def publish(github, place, team, found, open_pr):
+def publish(github, place, team, found, open_pr, newer=None):
     """Open or update the proposal: its branch, then the PR.
 
     Args:
         place: (the branch's repository, its owner), from where().
+        newer: nixpkgs' "locked" to pin in flake.lock too, or None.
     """
     fork, owner = place
     name = branch(team)
@@ -246,7 +321,7 @@ def publish(github, place, team, found, open_pr):
         )
     current = github.rest("GET", f"/repos/{fork}/contents/{path}?ref={name}")
     text = base64.b64decode(current["content"]).decode()
-    title, body = describe(team, found)
+    title, body = describe(team, found, newer)
     github.rest(
         "PUT",
         f"/repos/{fork}/contents/{path}",
@@ -257,6 +332,19 @@ def publish(github, place, team, found, open_pr):
             "branch": name,
         },
     )
+    if newer:
+        lock = github.rest("GET", f"/repos/{fork}/contents/flake.lock?ref={name}")
+        text = base64.b64decode(lock["content"]).decode()
+        github.rest(
+            "PUT",
+            f"/repos/{fork}/contents/flake.lock",
+            {
+                "message": "flake.lock: update nixpkgs",
+                "content": base64.b64encode(bumped(text, newer).encode()).decode(),
+                "sha": lock["sha"],
+                "branch": name,
+            },
+        )
     if open_pr:
         number = open_pr[0]["number"]
         github.rest(
@@ -309,7 +397,15 @@ def in_sets(found, listed, exists):
 
 
 def run(
-    github, team, apply=False, exists=None, categorized=None, suggest=None, log=print
+    github,
+    team,
+    apply=False,
+    exists=None,
+    categorized=None,
+    suggest=None,
+    latest=None,
+    exists_at=None,
+    log=print,
 ):
     """Propose the board's merged init PRs' packages for the team's list,
     those in the team's desktop category, and those ticked in its
@@ -323,6 +419,10 @@ def run(
             default, those in the nixpkgs nixkeeper pins.
         suggest: Returns the team's candidates, as candidates.find() does;
             by default, from the nixpkgs nixkeeper pins.
+        latest: Returns the newest nixos-unstable, as newest() does: the
+            proposal pins it when it has packages waiting for the pin.
+        exists_at: Returns which of some names a nixpkgs revision has, as
+            in_nixpkgs does.
 
     Returns:
         {attribute: init PR number, None for one in the category, or the
@@ -377,6 +477,20 @@ def run(
     found = in_sets(found, listed, exists)
     present = exists(set(found))
     waiting = sorted(set(found) - present)
+    newer = None
+    if waiting:
+        got = bump(
+            waiting,
+            listed,
+            exists,
+            latest or (lambda: newest(github)),
+            exists_at or (lambda rev: functools.partial(in_nixpkgs, rev)),
+            log,
+        )
+        if got:
+            newer, ready = got
+            present |= ready
+            waiting = sorted(set(waiting) - ready)
     found = {a: n for a, n in found.items() if a in present}
     by_category = sum(n is None for n in found.values())
     by_tick = sum(isinstance(n, str) for n in found.values())
@@ -384,6 +498,11 @@ def run(
         f"{team.list}: {len(found)} new packages to propose"
         + (f" ({by_category} by their desktop category)" if by_category else "")
         + (f" ({by_tick} ticked in the candidates issue)" if by_tick else "")
+        + (
+            f"; with nixpkgs updated to nixos-unstable {newer['rev'][:12]}"
+            if newer
+            else ""
+        )
         + (f"; not in nixkeeper's nixpkgs yet: {', '.join(waiting)}" if waiting else "")
         + (f"; left out (closed unmerged): {len(rejected)}" if rejected else "")
     )
@@ -398,6 +517,6 @@ def run(
             log(f"  nothing new; {config.NIXKEEPER}#{number} stays open")
         return found
     if apply:
-        number = publish(github, place, team, found, open_pr)
+        number = publish(github, place, team, found, open_pr, newer)
         log(f"  proposed: https://github.com/{config.NIXKEEPER}/pull/{number}")
     return found

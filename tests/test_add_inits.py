@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from team_boards import add_inits, config
-from tests.fakes import FakeGitHub, pr
+from tests.fakes import LOCK, FakeGitHub, pr
 from tests.fakes import item as board_item
 
 TEAM = config.TEAMS["gaming"]
@@ -21,8 +21,21 @@ def item(number, title, status, merged=False):
     )
 
 
-def run_it(github, present=None, apply=True, games=()):
-    exists = (lambda names: set(names)) if present is None else (lambda _: set(present))
+NEWER = {
+    "rev": "new",
+    "lastModified": 1797000000,
+    "narHash": "sha256-x",
+    "type": "github",
+}
+
+
+def run_it(github, present=None, apply=True, games=(), newer=None, lines=None):
+    """Run add-inits; present: what the pinned nixpkgs has (all by default);
+    newer: what the newest nixos-unstable has (the same by default)."""
+    exists = (
+        (lambda names: set(names)) if present is None else (lambda n: n & set(present))
+    )
+    at = exists if newer is None else (lambda n: n & set(newer))
     return add_inits.run(
         github,
         TEAM,
@@ -30,7 +43,9 @@ def run_it(github, present=None, apply=True, games=()):
         exists=exists,
         categorized=lambda: set(games),
         suggest=dict,
-        log=lambda *_: None,
+        latest=lambda: NEWER,
+        exists_at=lambda rev: at,
+        log=(lines.append if lines is not None else lambda *_: None),
     )
 
 
@@ -159,6 +174,62 @@ class AddInits(unittest.TestCase):
         )
         self.assertEqual(found, {})
         self.assertNotIn("not in nixkeeper's nixpkgs yet", lines[0])
+
+
+class Bump(unittest.TestCase):
+    LISTED = {"abuse", "joycond", "wesnoth"}  # the fakes' list
+
+    def test_pins_the_newer_nixpkgs_that_has_them(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        lines = []
+        found = run_it(
+            github, present=self.LISTED, newer=self.LISTED | {"newgame"}, lines=lines
+        )
+        self.assertEqual(found, {"newgame": 9})
+        puts = [c for c in github.calls if c[0] == "PUT"]
+        self.assertEqual(
+            [c[2]["message"] for c in puts][1], "flake.lock: update nixpkgs"
+        )
+        lock = json.loads(base64.b64decode(puts[1][2]["content"]))
+        self.assertEqual(lock["nodes"]["nixpkgs"]["locked"], NEWER)
+        self.assertEqual(lock["nodes"]["nixpkgs"]["original"]["ref"], "nixos-unstable")
+        opened = next(
+            c for c in github.calls if c[0] == "POST" and c[1].endswith("/pulls")
+        )
+        self.assertIn("updates nixpkgs in flake.lock too", opened[2]["body"])
+        self.assertIn("2026-", opened[2]["body"])
+        self.assertIn("nixos-unstable new", "\n".join(lines))
+
+    def test_not_when_the_newer_lacks_them_too(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        self.assertEqual(run_it(github, present=self.LISTED, newer=self.LISTED), {})
+        self.assertFalse([c for c in github.calls if c[0] != "GET"])
+
+    def test_not_when_the_newer_drops_listed_ones(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        lines = []
+        found = run_it(
+            github,
+            present=self.LISTED,
+            newer={"abuse", "joycond", "newgame"},
+            lines=lines,
+        )
+        self.assertEqual(found, {})
+        self.assertIn("not wesnoth (listed)", "\n".join(lines))
+
+    def test_no_bump_when_nothing_waits(self):
+        github = FakeGitHub(items=[item(9, "newgame: init at 1.0", DONE, merged=True)])
+        run_it(github, newer=set())
+        self.assertEqual(
+            [c[2]["message"] for c in github.calls if c[0] == "PUT"],
+            ["package-lists: add newgame to gaming"],
+        )
+
+    def test_rewrites_the_lock_as_nix_does(self):
+        self.assertEqual(
+            add_inits.bumped(LOCK, {"rev": "old", "lastModified": 1, "type": "github"}),
+            LOCK,
+        )
 
 
 class Category(unittest.TestCase):
