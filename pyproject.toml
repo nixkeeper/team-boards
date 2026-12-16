@@ -7,6 +7,12 @@ description = "Keep nixpkgs teams' GitHub project boards in step with nixkeeper'
 license = "MIT"
 requires-python = ">=3.11"
 
+# The tests' coverage (nix build .#coverage), which CI uploads to Codecov.
+[tool.coverage.run]
+source = ["team_boards"]
+branch = true
+relative_files = true  # team_boards/..., as Codecov finds them
+
 [tool.ruff]
 line-length = 88  # Python's standard (Black / ruff default)
 
