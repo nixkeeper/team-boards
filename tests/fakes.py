@@ -160,6 +160,9 @@ class FakeGitHub:
     def get(self, url):
         return self.files[url]
 
+    def get_bytes(self, url):
+        return self.files[url]
+
     def get_text(self, url):
         assert url == config.list_url("gaming"), url
         return self.text

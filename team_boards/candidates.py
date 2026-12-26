@@ -2,10 +2,10 @@
 
 Each day add-inits looks for packages that seem to be the team's but aren't
 on its list: named in the title of a merged nixpkgs PR with the team's
-label, in pkgs/by-name with a description in the team's words ("game",
-"emulator"), or in the team's category on nixsoftware.org. They're kept
-in one issue in this repository, each with two tick boxes, the second one
-indented below the first:
+label, with a description in the team's words ("game", "emulator"), in the
+team's category on nixsoftware.org, or listed on osgameclones.com. They're
+kept in one issue in this repository, each with two tick boxes, the second
+one indented below the first:
 
     - [ ] `foo`: what it is
       - [ ] not for the list
@@ -16,6 +16,8 @@ Ticking the second means it's never shown again. Decided packages leave the
 checklist; what was decided stays in the issue, hidden.
 """
 
+import glob
+import gzip
 import json
 import os
 import re
@@ -23,6 +25,7 @@ import subprocess
 import urllib.parse
 
 from . import config, titles
+from .github import Unavailable
 
 # The issue's marker, and what was decided, hidden in its body.
 MARKER = "<!-- team-boards: candidates {} -->"
@@ -40,7 +43,23 @@ NOT_WORDS = re.compile(
     r"smart ?card|\btpm\b",
     re.IGNORECASE,
 )
-DESCRIPTION = re.compile(r'description\s*=\s*"([^"]*)"')
+# Hosts whose repositories are at host/owner/name.
+CODE_HOSTS = {
+    "bitbucket.org",
+    "codeberg.org",
+    "git.sr.ht",
+    "github.com",
+    "gitlab.com",
+    "sourceforge.net",
+}
+# osgameclones.com's types of games, as said before the original's name.
+CLONE_KINDS = {
+    "clone": "a clone of",
+    "official": "an official release of",
+    "remake": "a remake of",
+    "similar": "similar to",
+    "tool": "a tool for",
+}
 
 # The most merged labelled PRs read (GitHub's search gives at most 1,000).
 SEARCH_PAGE = 100
@@ -76,26 +95,150 @@ lib.genAttrs names get
 """
 
 
-def described(root, words):
-    """Return the packages in nixpkgs' pkgs/by-name (under root) whose
-    description has one of words (a regex), as {name: the word}."""
-    by_name = os.path.join(root, "pkgs", "by-name")
+def tool(root, package, args, data=None):
+    """Return what one of nixpkgs' programs prints, run with Nix.
+
+    Args:
+        root: nixpkgs' source.
+        package: The program's package.
+        args: Its arguments.
+        data: Its standard input, as bytes.
+    """
+    return subprocess.run(
+        ["nix", "run", "--file", root, package, "--", *args],
+        input=data,
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+
+
+def channel(github, root):
+    """Return nixos-unstable's packages outside package sets, as {name:
+    their meta}, from the channel's index."""
+    index = tool(root, "brotli", ["-dc"], github.get_bytes(config.CHANNEL_INDEX))
+    return {
+        name: p.get("meta") or {}
+        for name, p in json.loads(index)["packages"].items()
+        if "." not in name
+    }
+
+
+def described(packages, words):
+    """Return the packages (channel()'s) whose description has one of words
+    (a regex), as {name: the word}."""
     found = {}
-    for shard in sorted(os.listdir(by_name)):
-        if not os.path.isdir(os.path.join(by_name, shard)):
+    for name, meta in packages.items():
+        description = meta.get("description") or ""
+        if NOT_WORDS.search(description):
             continue
-        for name in os.listdir(os.path.join(by_name, shard)):
-            path = os.path.join(by_name, shard, name, "package.nix")
-            if not os.path.exists(path):
-                continue
-            with open(path, errors="replace") as f:
-                m = DESCRIPTION.search(f.read())
-            if not m or NOT_WORDS.search(m.group(1)):
-                continue
-            word = re.search(words, m.group(1), re.IGNORECASE)
-            if word:
-                found[name] = word.group(0).lower()
+        if word := re.search(words, description, re.IGNORECASE):
+            found[name] = word.group(0).lower()
     return found
+
+
+def games(root):
+    """Return osgameclones.com's games, as its data has them: name, type,
+    originals (the games they're made after), repo, url.
+
+    Raises:
+        Unavailable: Its data has none, so its layout changed.
+    """
+    data = subprocess.run(
+        [
+            "nix",
+            "eval",
+            "--impure",
+            "--raw",
+            "--expr",
+            f'builtins.fetchTarball "{config.GAME_CLONES}"',
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    files = sorted(glob.glob(os.path.join(data, "games", "*.yaml")))
+    if not files:
+        raise Unavailable("osgameclones: no games/*.yaml")
+    # One JSON list a file, one after the other.
+    text = tool(root, "yq-go", ["-o=json", "-I=0", ".", *files]).decode()
+    return [game for line in text.splitlines() if line for game in json.loads(line)]
+
+
+def link(url):
+    """Return a URL in one form, to compare: without its scheme, "www." and
+    query, and only the repository of a page in one. None for a code host's
+    own pages (github.com/someone)."""
+    url = re.sub(r"^\w+://(www\.)?", "", (url or "").strip().lower())
+    parts = re.split(r"[?#]", url)[0].rstrip("/").split("/")
+    if parts[0] in CODE_HOSTS:
+        if len(parts) < 3:
+            return None
+        parts = parts[:3]
+    return "/".join(parts).removesuffix(".git") or None
+
+
+def links(value):
+    """Return the links in a field that has one URL, a list of them or none."""
+    urls = value if isinstance(value, list) else [value]
+    return {found for url in urls if (found := link(url))}
+
+
+def cloned(packages, sources, listed_games):
+    """Return the packages osgameclones.com lists, as {name: its game}.
+
+    A package is a game's when its source is the game's repository, or its
+    homepage is that repository or the game's site, unless other games have
+    the same one (a page of many small games). Never by name alone: age,
+    lix and pacman are games there too.
+
+    Args:
+        packages: channel()'s.
+        sources: {package: its source's repository, a URL or None}.
+        listed_games: games()'s.
+    """
+    by_repo, by_link = {}, {}
+    for game in listed_games:
+        repos = links(game.get("repo"))
+        for repo in repos:
+            by_repo.setdefault(repo, game)
+        for where in repos | links(game.get("url")):
+            by_link.setdefault(where, []).append(game)
+    found = {}
+    for name, meta in packages.items():
+        game = by_repo.get(link(sources.get(name)))
+        for home in sorted(links(meta.get("homepage"))):
+            if not game and len(by_link.get(home, ())) == 1:
+                game = by_link[home][0]
+        if game:
+            found[name] = game
+    return found
+
+
+def plain(text):
+    """Return a game's name without what Markdown or GitHub would act on."""
+    return " ".join(re.sub(r"[^\w\s.,:;'&!?()+/-]|_", " ", str(text)).split())
+
+
+def as_clone(game):
+    """Return what osgameclones.com says of a game: "a remake of Tyrian". Of
+    many originals (ScummVM has hundreds), it names the first two."""
+    kind = CLONE_KINDS.get(game.get("type"), "made after")
+    names = [plain(o) for o in game.get("originals") or []]
+    if not names:
+        return "a game"
+    if len(names) > 3:
+        names = [*names[:2], f"{len(names) - 2} others"]
+    return f"{kind} {', '.join(names[:-1])}{' and ' if names[1:] else ''}{names[-1]}"
+
+
+def source_repos(github):
+    """Return {package: its source's repository, a URL or None}, from
+    digest-versions."""
+    index = json.loads(gzip.decompress(github.get_bytes(config.SOURCES_URL)))
+    return {
+        name: (p.get("src") or {}).get("gitRepoUrl")
+        for name, p in index["packages"].items()
+    }
 
 
 def labelled(github, label):
@@ -163,11 +306,15 @@ def find(github, team, rev, root, exists):
     package the signals name (listed ones included; review() leaves out
     what it must)."""
     by_pr = labelled(github, team.label) if team.label else {}
-    by_words = described(root, team.words) if team.words else {}
+    packages = channel(github, root) if team.words or team.clones else {}
+    by_words = described(packages, team.words) if team.words else {}
+    by_clones = (
+        cloned(packages, source_repos(github), games(root)) if team.clones else {}
+    )
     by_catalog = catalogued(github, team.catalog) if team.catalog else set()
     names = {
         n
-        for n in set(by_pr) | set(by_words) | by_catalog
+        for n in set(by_pr) | set(by_words) | by_catalog | set(by_clones)
         if not n.startswith("nixosTests.")
     }
     found = {}
@@ -181,6 +328,8 @@ def find(github, team, rev, root, exists):
             why.append(f"its description says “{by_words[name]}”")
         if name in by_catalog:
             why.append(f"nixsoftware.org lists it under {team.catalog}")
+        if name in by_clones:
+            why.append(f"osgameclones.com lists it as {as_clone(by_clones[name])}")
         found[name] = {
             "d": " ".join(v["d"].split()),
             "h": v["h"],

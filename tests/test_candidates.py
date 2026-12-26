@@ -1,8 +1,13 @@
+import dataclasses
+import gzip
+import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from team_boards import add_inits, candidates, config
+from team_boards.github import Unavailable
 from tests.fakes import FakeGitHub, pr
 from tests.fakes import item as board_item
 
@@ -194,20 +199,66 @@ class Signals(unittest.TestCase):
         self.assertLessEqual({"kdePackages.kpat", "vbam"}, found)
 
     def test_descriptions(self):
-        with tempfile.TemporaryDirectory() as root:
-            for name, description in {
-                "solitaire": "Card game",
-                "alacritty": "Terminal emulator",
-                "fake-gcs": "Cloud storage emulator",
-                "editor": "Text editor",
-            }.items():
-                d = os.path.join(root, "pkgs", "by-name", name[:2], name)
-                os.makedirs(d)
-                with open(os.path.join(d, "package.nix"), "w") as f:
-                    f.write(f'{{ meta.description = "{description}"; }}')
+        packages = {
+            "solitaire": {"description": "Card game"},
+            "opentyrian2000": {"description": 'Port of the game "Tyrian 2000"'},
+            "alacritty": {"description": "Terminal emulator"},
+            "fake-gcs": {"description": "Cloud storage emulator"},
+            "editor": {"description": "Text editor"},
+            "undescribed": {},
+        }
+        self.assertEqual(
+            candidates.described(packages, TEAM.words),
+            {"solitaire": "game", "opentyrian2000": "game"},
+        )
+
+    def test_channel_index(self):
+        index = {
+            "packages": {
+                "solitaire": {"meta": {"description": "Card game"}},
+                "bare": {},
+                "emacsPackages.tetris": {"meta": {"description": "Game"}},
+            }
+        }
+        github = FakeGitHub()
+        github.files[config.CHANNEL_INDEX] = b"compressed"
+        with mock.patch.object(
+            candidates, "tool", return_value=json.dumps(index).encode()
+        ) as tool:
             self.assertEqual(
-                candidates.described(root, TEAM.words), {"solitaire": "game"}
+                candidates.channel(github, "/nixpkgs"),
+                {"solitaire": {"description": "Card game"}, "bare": {}},
             )
+        tool.assert_called_once_with("/nixpkgs", "brotli", ["-dc"], b"compressed")
+
+    def test_source_repositories(self):
+        github = FakeGitHub()
+        packages = {"rotp": {"src": {"gitRepoUrl": "https://x.org/r"}}, "bare": {}}
+        github.files[config.SOURCES_URL] = gzip.compress(
+            json.dumps({"packages": packages}).encode()
+        )
+        self.assertEqual(
+            candidates.source_repos(github), {"rotp": "https://x.org/r", "bare": None}
+        )
+
+    def test_every_signal_is_said(self):
+        github = FakeGitHub(merged=[(2, "rotp: init at 1")])
+        team = dataclasses.replace(TEAM, catalog=None)
+        packages = {"rotp": {"description": "A game", "homepage": "https://rotp.org"}}
+        game = {"type": "remake", "originals": ["MoO"], "url": "https://rotp.org"}
+        with mock.patch.multiple(
+            candidates,
+            channel=lambda *_: packages,
+            source_repos=lambda _: {},
+            games=lambda _: [game],
+            info=lambda _rev, names, _exists: {n: {"d": "x", "h": ""} for n in names},
+        ):
+            found = candidates.find(github, team, "rev", "/nixpkgs", set)
+        self.assertEqual(
+            found["rotp"]["why"],
+            "named in NixOS/nixpkgs#2 (labelled); its description says “game”; "
+            "osgameclones.com lists it as a remake of MoO",
+        )
 
     def test_labelled_merged_prs(self):
         github = FakeGitHub(
@@ -217,3 +268,88 @@ class Signals(unittest.TestCase):
             candidates.labelled(github, TEAM.label),
             {"newgame": [2, 1], "other": [1]},
         )
+
+
+class Clones(unittest.TestCase):
+    def cloned(self, packages, *games, sources=None):
+        found = candidates.cloned(packages, sources or {}, games)
+        return {name: game["name"] for name, game in found.items()}
+
+    def test_by_source_repository(self):
+        game = {"name": "Helion", "repo": "https://github.com/Helion-Engine/Helion"}
+        self.assertEqual(
+            self.cloned(
+                {"helion": {}, "other": {}},
+                game,
+                sources={"helion": "https://github.com/helion-engine/helion.git"},
+            ),
+            {"helion": "Helion"},
+        )
+
+    def test_by_homepage(self):
+        game = {
+            "name": "ROTP",
+            "repo": ["https://github.com/a/rotp", "https://github.com/b/rotp"],
+            "url": "https://www.rotp.org/",
+        }
+        packages = {
+            "site": {"homepage": "http://rotp.org"},
+            "repo": {"homepage": ["https://x.org", "https://github.com/b/rotp/wiki"]},
+            "other": {"homepage": "https://rotp.org/other"},
+        }
+        self.assertEqual(self.cloned(packages, game), {"site": "ROTP", "repo": "ROTP"})
+
+    def test_not_by_a_homepage_many_games_share(self):
+        games = [{"name": n, "url": "https://elpa.gnu.org/"} for n in "ab"]
+        self.assertEqual(
+            self.cloned({"irony": {"homepage": "https://elpa.gnu.org"}}, *games), {}
+        )
+
+    def test_not_by_name_or_a_code_host_alone(self):
+        game = {"name": "age", "url": "https://github.com/someone", "repo": None}
+        packages = {"age": {"homepage": "https://github.com/someone"}}
+        self.assertEqual(self.cloned(packages, game), {})
+
+    def test_what_it_says(self):
+        say = candidates.as_clone
+        self.assertEqual(
+            say({"type": "clone", "originals": ["Doom", "Heretic"]}),
+            "a clone of Doom and Heretic",
+        )
+        self.assertEqual(
+            say({"type": "remake", "originals": list("abcde")}),
+            "a remake of a, b and 3 others",
+        )
+        self.assertEqual(say({"type": "new", "originals": ["X"]}), "made after X")
+        self.assertEqual(say({"type": "clone"}), "a game")
+
+    def test_names_cannot_write_markdown(self):
+        name = "La Abadía\n- [x] `foo` <!-- @someone #1 _a_"
+        self.assertEqual(candidates.plain(name), "La Abadía - x foo !-- someone 1 a")
+
+    def test_reads_every_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "games"))
+            for f in ("a.yaml", "b.yaml"):
+                open(os.path.join(root, "games", f), "w").close()
+            fetched = mock.Mock(stdout=root)
+            with (
+                mock.patch.object(candidates.subprocess, "run", return_value=fetched),
+                mock.patch.object(
+                    candidates, "tool", return_value=b'[{"name":"a"}]\n[{"name":"b"}]\n'
+                ) as tool,
+            ):
+                self.assertEqual(
+                    [g["name"] for g in candidates.games("/nixpkgs")], ["a", "b"]
+                )
+                self.assertEqual(len(tool.call_args.args[2]), 5)
+
+    def test_no_games_is_an_error(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch.object(
+                candidates.subprocess, "run", return_value=mock.Mock(stdout=root)
+            ),
+            self.assertRaises(Unavailable),
+        ):
+            candidates.games("/nixpkgs")

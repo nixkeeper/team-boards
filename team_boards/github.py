@@ -36,8 +36,9 @@ class GitHub:
         self.opener = opener
         self.sleep = sleep
 
-    def _request(self, method, url, body=None, text=False):
-        """Send a request and return its answer, as JSON (None when empty).
+    def _request(self, method, url, body=None, as_bytes=False):
+        """Send a request and return its answer, as JSON (None when empty)
+        or, with as_bytes, as it came.
 
         A server error is tried again, up to TRIES times.
 
@@ -72,8 +73,8 @@ class GitHub:
                     self.sleep(10 * attempt)
                     continue
                 raise Unavailable(f"{host}: {getattr(e, 'reason', e)}") from e
-        if text:
-            return raw.decode()
+        if as_bytes:
+            return raw
         try:
             return json.loads(raw) if raw else None
         except ValueError as e:
@@ -85,7 +86,11 @@ class GitHub:
 
     def get_text(self, url):
         """Return a file's text (a raw file)."""
-        return self._request("GET", url, text=True)
+        return self.get_bytes(url).decode()
+
+    def get_bytes(self, url):
+        """Return a file's bytes (a raw file)."""
+        return self._request("GET", url, as_bytes=True)
 
     def rest(self, method, path, body=None):
         """Call the REST API: path is under API ("/repos/...")."""
