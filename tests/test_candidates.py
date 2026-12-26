@@ -162,6 +162,14 @@ class Review(unittest.TestCase):
         self.assertEqual(sorted(candidates.entries(body(github))), ["a"])
         self.assertNotIn("Couldn't be read", body(github))
 
+    def test_new_ones_do_not_push_out_those_kept(self):
+        github = FakeGitHub()
+        old = [f"z{i:03}" for i in range(candidates.MAX_SHOWN)]
+        review(github, found(*old))
+        review(github, found("a"), missing=["osgameclones.com"])
+        self.assertEqual(sorted(candidates.entries(body(github))), old)
+        self.assertIn("1 more after these are decided.", body(github))
+
     def test_a_dry_run_writes_nothing(self):
         github = FakeGitHub()
         review(github, found("newgame"), apply=False)
@@ -269,7 +277,7 @@ class Signals(unittest.TestCase):
         with mock.patch.multiple(
             candidates,
             channel=lambda *_: packages,
-            source_repos=lambda _: {},
+            source_repos=lambda _: {"rotp": None},
             games=lambda _: [game],
             info=lambda _rev, names, _exists: {n: {"d": "x", "h": ""} for n in names},
         ):
@@ -297,21 +305,41 @@ class Signals(unittest.TestCase):
         def changed(*_):
             raise KeyError("data")
 
+        def empty(*_):
+            return {}
+
         def info(_rev, names, _exists):
             return {n: {"d": "x", "h": ""} for n in names}
 
         sources = {
             "labelled": ("GitHub's labelled PRs", {"pr": [1]}),
-            "channel": ("nixos-unstable's index", {"word": {"description": "Game"}}),
-            "games": ("osgameclones.com", []),
+            "channel": (
+                "nixos-unstable's index",
+                {
+                    "word": {"description": "Game"},
+                    "site": {"homepage": "https://a.org"},
+                    "repo": {},
+                },
+            ),
+            "source_repos": ("digest-versions", {"repo": "https://b.org/repo"}),
+            "games": (
+                "osgameclones.com",
+                [{"url": "https://a.org"}, {"repo": "https://b.org/repo"}],
+            ),
             "catalogued": ("nixsoftware.org", {"catalog"}),
         }
-        every = {"pr", "word", "catalog"}
-        gone = {"labelled": "pr", "channel": "word", "catalogued": "catalog"}
+        every = {"pr", "word", "site", "repo", "catalog"}
+        gone = {
+            "labelled": {"pr"},
+            "channel": {"word", "site", "repo"},
+            "source_repos": {"repo"},
+            "games": {"site", "repo"},
+            "catalogued": {"catalog"},
+        }
         for broken, (said, _) in sources.items():
-            for failure in (fails, changed):
+            for failure in (fails, changed, empty):
                 fakes = {n: mock.Mock(return_value=v) for n, (_, v) in sources.items()}
-                fakes |= {broken: failure, "info": info, "source_repos": lambda _: {}}
+                fakes |= {broken: failure, "info": info}
                 lines = []
                 with (
                     self.subTest(broken=broken, failure=failure.__name__),
@@ -320,9 +348,36 @@ class Signals(unittest.TestCase):
                     found, missing = candidates.find(
                         None, TEAM, "rev", "/nixpkgs", set, lines.append
                     )
-                    self.assertEqual(set(found), every - {gone.get(broken)})
+                    self.assertEqual(set(found), every - gone[broken])
                     self.assertEqual(missing, [said])
                     self.assertTrue(lines[0].startswith(f"::warning::{said}"))
+
+    def test_malformed_fields_leave_out_only_their_source(self):
+        good = {"description": "Game", "homepage": "https://a.org"}
+        game = {"url": "https://a.org", "type": "clone", "originals": ["X"]}
+        for packages, played, said in (
+            ({"a": {**good, "description": ["Game"]}}, game, "nixos-unstable's desc"),
+            ({"a": good}, {**game, "type": []}, "osgameclones.com"),
+            ({"a": good}, {**game, "originals": 5}, "osgameclones.com"),
+        ):
+            with (
+                self.subTest(said=said, game=played),
+                mock.patch.multiple(
+                    candidates,
+                    labelled=lambda *_: {"pr": [1]},
+                    channel=lambda *_, p=packages: p,
+                    source_repos=lambda _: {"a": None},
+                    games=lambda _, g=played: [g],
+                    catalogued=lambda *_: {"catalog"},
+                    info=lambda _r, names, _e: {n: {"d": "", "h": ""} for n in names},
+                ),
+            ):
+                found, missing = candidates.find(
+                    None, TEAM, "rev", "/nixpkgs", set, lambda _: None
+                )
+                self.assertEqual(set(found), {"pr", "a", "catalog"})
+                self.assertEqual(len(missing), 1)
+                self.assertTrue(missing[0].startswith(said))
 
 
 class Clones(unittest.TestCase):
@@ -364,6 +419,13 @@ class Clones(unittest.TestCase):
         game = {"name": "age", "url": "https://github.com/someone", "repo": None}
         packages = {"age": {"homepage": "https://github.com/someone"}}
         self.assertEqual(self.cloned(packages, game), {})
+
+    def test_gitlab_groups_in_groups(self):
+        same = "gitlab.com/team/group/game"
+        for url in (same, f"{same}.git", f"{same}/-/tree/main/src"):
+            self.assertEqual(candidates.link(f"https://{url}"), same)
+        self.assertNotEqual(candidates.link("https://gitlab.com/team/group/ed"), same)
+        self.assertNotEqual(candidates.link("https://gitlab.com/team/group"), same)
 
     def test_what_it_says(self):
         say = candidates.as_clone

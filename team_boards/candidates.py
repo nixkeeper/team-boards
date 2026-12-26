@@ -166,14 +166,18 @@ def games(root):
 
 def link(url):
     """Return a URL in one form, to compare: without its scheme, "www." and
-    query, and only the repository of a page in one. None for a code host's
+    query, and only the repository of a page in one (on GitLab it can be in
+    groups in groups, and its pages are under /-/). None for a code host's
     own pages (github.com/someone)."""
     url = re.sub(r"^\w+://(www\.)?", "", (url or "").strip().lower())
     parts = re.split(r"[?#]", url)[0].rstrip("/").split("/")
     if parts[0] in CODE_HOSTS:
         if len(parts) < 3:
             return None
-        parts = parts[:3]
+        if parts[0] != "gitlab.com":
+            parts = parts[:3]
+        elif "-" in parts:
+            parts = parts[: parts.index("-")]
     return "/".join(parts).removesuffix(".git") or None
 
 
@@ -306,7 +310,8 @@ def find(github, team, rev, root, exists, log=print):
     ones included; review() leaves out what it must).
 
     A source that can't be read, or whose layout changed, is left out and
-    said: the others, and the day's proposals, don't depend on it.
+    said: the others, and the day's proposals, don't depend on it. So is one
+    that gives nothing: each always has some, listed ones included.
 
     Returns:
         ({name: {"d", "h", "why"}}, the names of the sources left out).
@@ -315,23 +320,33 @@ def find(github, team, rev, root, exists, log=print):
 
     def read(source, get):
         try:
-            return get()
+            if found := get():
+                return found
+            raise Unavailable("nothing in it")
         except Exception as e:  # whatever is wrong with it
             said = " ".join(f"{type(e).__name__}: {e}".split())[:200]
             log(f"::warning::{source} couldn't be read: {said}")
             missing.append(source)
             return {}
 
-    by_pr, packages, by_catalog, by_clones = {}, {}, {}, {}
+    by_pr, packages, by_words, by_catalog, by_clones = {}, {}, {}, {}, {}
     if team.label:
         by_pr = read("GitHub's labelled PRs", lambda: labelled(github, team.label))
     if team.words or team.clones:
         packages = read("nixos-unstable's index", lambda: channel(github, root))
-    by_words = described(packages, team.words) if team.words else {}
+    if team.words and packages:
+        by_words = read(
+            "nixos-unstable's descriptions", lambda: described(packages, team.words)
+        )
     if team.clones and packages:
+        # Without the repositories, homepages still find some.
+        sources = read("digest-versions", lambda: source_repos(github))
         by_clones = read(
             "osgameclones.com",
-            lambda: cloned(packages, source_repos(github), games(root)),
+            lambda: {
+                name: as_clone(game)
+                for name, game in cloned(packages, sources, games(root)).items()
+            },
         )
     if team.catalog:
         by_catalog = read("nixsoftware.org", lambda: catalogued(github, team.catalog))
@@ -352,7 +367,7 @@ def find(github, team, rev, root, exists, log=print):
         if name in by_catalog:
             why.append(f"nixsoftware.org lists it under {team.catalog}")
         if name in by_clones:
-            why.append(f"osgameclones.com lists it as {as_clone(by_clones[name])}")
+            why.append(f"osgameclones.com lists it as {by_clones[name]}")
         found[name] = {
             "d": " ".join(v["d"].split()),
             "h": v["h"],
@@ -421,7 +436,10 @@ def render(team, candidates, accepted, dismissed, kept=None, missing=()):
         kept: Packages to leave as they were written, as entries() has them.
         missing: The sources that couldn't be read, to say so.
     """
-    shown = {**(kept or {}), **{n: entry(n, c) for n, c in candidates.items()}}
+    kept = kept or {}
+    shown = {**kept, **{n: entry(n, c) for n, c in candidates.items()}}
+    # Those kept first: one cut here would be forgotten.
+    first = sorted(shown, key=lambda n: (n not in kept, n))[:MAX_SHOWN]
     lines = [
         f"Packages that look like the {team.list} team's but aren't on "
         f"[its list](https://github.com/{config.NIXKEEPER}/blob/main/"
@@ -442,7 +460,7 @@ def render(team, candidates, accepted, dismissed, kept=None, missing=()):
         ]
     if not shown:
         lines.append("Nothing to review.")
-    for name in sorted(shown)[:MAX_SHOWN]:
+    for name in sorted(first):
         lines += shown[name]
     if len(shown) > MAX_SHOWN:
         lines += ["", f"{len(shown) - MAX_SHOWN} more after these are decided."]
