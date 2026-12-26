@@ -7,6 +7,16 @@ NIXKEEPER = "nixkeeper/nixkeeper"
 # nixsoftware.org's API: a catalog of nixpkgs, with categories from the
 # AppStream data packages install.
 NIXSOFTWARE = "https://api.nixsoftware.org/api/v1"
+# nixos-unstable's package index: every package's description and homepage.
+CHANNEL_INDEX = "https://channels.nixos.org/nixos-unstable/packages.json.br"
+# digest-versions' package index: every package's source repository.
+SOURCES_URL = (
+    "https://raw.githubusercontent.com/nixkeeper/digest-versions/data/data/"
+    "nixpkgs.json.gz"
+)
+# osgameclones.com's data: open-source remakes and clones of games, with
+# their repositories and sites (CC BY 4.0).
+GAME_CLONES = "https://github.com/opengaming/osgameclones/archive/master.tar.gz"
 # This repository: the teams' candidates issues are here.
 HOME = "nixkeeper/team-boards"
 
@@ -54,12 +64,13 @@ class Team:
         category: A desktop entry category ("Game"): the packages in
             pkgs/by-name whose desktop entry has it are proposed for the
             list too.
-        words: A regex of the team's words: the packages in pkgs/by-name
-            whose description has one are candidates for its list, in an
+        words: A regex of the team's words: the packages (outside package
+            sets) whose description has one are candidates for its list, in an
             issue where people tick them (candidates.py), with those named
             in merged PRs with its label.
         catalog: A category on nixsoftware.org ("games"): its packages are
             candidates too.
+        clones: Whether the games osgameclones.com lists are candidates too.
     """
 
     list: str
@@ -71,6 +82,7 @@ class Team:
     category: str = None
     words: str = None
     catalog: str = None
+    clones: bool = False
 
 
 TEAMS = {
@@ -81,6 +93,7 @@ TEAMS = {
         label="6.topic: games",
         category="Game",
         catalog="games",
+        clones=True,
         words=r"\b(games?|gaming|roguelike|roguelite|platformer|shooter|arcade|"
         r"puzzle|rpg|mmorpg|emulator|speedrun\w*|modding|mod manager)\b",
         ignored=frozenset(

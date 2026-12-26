@@ -56,13 +56,20 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
   this repository, "Gaming list: candidates", with the packages that look
   like the team's but aren't on its list: named in a merged nixpkgs PR
   labelled `6.topic: games`, with a description about games (`game`,
-  `emulator`, `roguelike`...), or in the Games category of
+  `emulator`, `roguelike`...), in the Games category of
   [nixsoftware.org](https://nixsoftware.org), whose categories come from
-  the AppStream data packages install. Each has two tick boxes, the second below the
+  the AppStream data packages install, or among the open-source remakes and
+  clones of [osgameclones.com](https://osgameclones.com)
+  ([data](https://github.com/opengaming/osgameclones), CC BY 4.0), found by
+  their repository or site. Each has two tick boxes, the second below the
   first:
   - **the package's own box** adds it: it goes in the next proposal PR,
     until that's merged;
   - **"not for the list"** leaves it out for good.
+
+  A source that can't be read is left out for the day: the run goes on
+  with the others, the issue says which one, and the packages already there
+  stay.
 
   Decided packages leave the checklist (what was decided stays in the
   issue, hidden), and new ones join it. Ticking needs write access to this

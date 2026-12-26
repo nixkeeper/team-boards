@@ -460,7 +460,9 @@ def run(
     open_pr, rejected = proposals(github, place[1], team)
     if team.words:
         if suggest is None:
-            suggest = lambda: candidates.find(github, team, rev, source(rev), exists)  # noqa: E731
+            suggest = functools.partial(
+                candidates.find, github, team, rev, source(rev), exists, log
+            )
         ticked = candidates.review(
             github,
             team,
