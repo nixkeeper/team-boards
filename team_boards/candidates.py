@@ -301,20 +301,43 @@ def catalogued(github, category):
     return found
 
 
-def find(github, team, rev, root, exists):
-    """Return the team's candidates, as {name: {"d", "h", "why"}}: every
-    package the signals name (listed ones included; review() leaves out
-    what it must)."""
-    by_pr = labelled(github, team.label) if team.label else {}
-    packages = channel(github, root) if team.words or team.clones else {}
+def find(github, team, rev, root, exists, log=print):
+    """Find the team's candidates: every package the sources name (listed
+    ones included; review() leaves out what it must).
+
+    A source that can't be read, or whose layout changed, is left out and
+    said: the others, and the day's proposals, don't depend on it.
+
+    Returns:
+        ({name: {"d", "h", "why"}}, the names of the sources left out).
+    """
+    missing = []
+
+    def read(source, get):
+        try:
+            return get()
+        except Exception as e:  # whatever is wrong with it
+            said = " ".join(f"{type(e).__name__}: {e}".split())[:200]
+            log(f"::warning::{source} couldn't be read: {said}")
+            missing.append(source)
+            return {}
+
+    by_pr, packages, by_catalog, by_clones = {}, {}, {}, {}
+    if team.label:
+        by_pr = read("GitHub's labelled PRs", lambda: labelled(github, team.label))
+    if team.words or team.clones:
+        packages = read("nixos-unstable's index", lambda: channel(github, root))
     by_words = described(packages, team.words) if team.words else {}
-    by_clones = (
-        cloned(packages, source_repos(github), games(root)) if team.clones else {}
-    )
-    by_catalog = catalogued(github, team.catalog) if team.catalog else set()
+    if team.clones and packages:
+        by_clones = read(
+            "osgameclones.com",
+            lambda: cloned(packages, source_repos(github), games(root)),
+        )
+    if team.catalog:
+        by_catalog = read("nixsoftware.org", lambda: catalogued(github, team.catalog))
     names = {
         n
-        for n in set(by_pr) | set(by_words) | by_catalog | set(by_clones)
+        for n in {*by_pr, *by_words, *by_catalog, *by_clones}
         if not n.startswith("nixosTests.")
     }
     found = {}
@@ -335,7 +358,7 @@ def find(github, team, rev, root, exists):
             "h": v["h"],
             "why": "; ".join(why),
         }
-    return found
+    return found, missing
 
 
 def parse(body):
@@ -366,9 +389,39 @@ def parse(body):
     )
 
 
-def render(team, candidates, accepted, dismissed):
+def entries(body):
+    """Return the checklist's packages as written, as {name: its lines}."""
+    found, name = {}, None
+    for line in (body or "").splitlines():
+        if m := ADD.match(line):
+            name = m.group(2)
+            found[name] = []
+        elif not line.startswith("  "):
+            name = None
+        if name:
+            found[name].append(line)
+    return found
+
+
+def entry(name, candidate):
+    """Return a candidate's lines in the checklist."""
+    home = f" ([homepage]({candidate['h'].split()[0]}))" if candidate["h"] else ""
+    return [
+        f"- [ ] `{name}`: {candidate['d'] or 'no description'}{home}  ",
+        f"  _{candidate['why']}_",
+        f"  - [ ] {NOT_FOR_THE_LIST}",
+    ]
+
+
+def render(team, candidates, accepted, dismissed, kept=None, missing=()):
     """Return the issue's body: its checklist of candidates, then what was
-    decided, hidden."""
+    decided, hidden.
+
+    Args:
+        kept: Packages to leave as they were written, as entries() has them.
+        missing: The sources that couldn't be read, to say so.
+    """
+    shown = {**(kept or {}), **{n: entry(n, c) for n, c in candidates.items()}}
     lines = [
         f"Packages that look like the {team.list} team's but aren't on "
         f"[its list](https://github.com/{config.NIXKEEPER}/blob/main/"
@@ -381,18 +434,18 @@ def render(team, candidates, accepted, dismissed):
         "Decided packages leave this list.",
         "",
     ]
-    if not candidates:
-        lines.append("Nothing to review.")
-    for name in sorted(candidates)[:MAX_SHOWN]:
-        c = candidates[name]
-        home = f" ([homepage]({c['h'].split()[0]}))" if c["h"] else ""
+    if missing:
         lines += [
-            f"- [ ] `{name}`: {c['d'] or 'no description'}{home}  ",
-            f"  _{c['why']}_",
-            f"  - [ ] {NOT_FOR_THE_LIST}",
+            f"Couldn't be read in the last run: {', '.join(missing)}. The "
+            "packages already here stay until it can.",
+            "",
         ]
-    if len(candidates) > MAX_SHOWN:
-        lines += ["", f"{len(candidates) - MAX_SHOWN} more after these are decided."]
+    if not shown:
+        lines.append("Nothing to review.")
+    for name in sorted(shown)[:MAX_SHOWN]:
+        lines += shown[name]
+    if len(shown) > MAX_SHOWN:
+        lines += ["", f"{len(shown) - MAX_SHOWN} more after these are decided."]
     lines += [
         "",
         f"<!-- team-boards: accepted={','.join(sorted(accepted))} -->",
@@ -425,7 +478,8 @@ def review(github, team, listed, skip, rejected, apply, log, find_them):
         listed: The list's attributes.
         skip: Names never shown (the team's ignored, those proposed anyway).
         rejected: Names whose proposal PR was closed without merging.
-        find_them: Returns the candidates, as find() does.
+        find_them: Returns the candidates and the sources left out, as
+            find() does.
 
     Returns:
         {name: the issue ("nixkeeper/team-boards#3")}: the ticked packages,
@@ -440,21 +494,27 @@ def review(github, team, listed, skip, rejected, apply, log, find_them):
     accepted = (accepted | (add - both)) - {a for a in accepted if a.lower() in lowered}
     dismissed |= (dismiss - both) | (accepted & rejected)
     accepted -= rejected
-    candidates = {
-        n: c
-        for n, c in find_them().items()
-        if n.lower() not in lowered
-        and n not in skip
-        and n not in accepted
-        and n not in dismissed
-    }
-    # A package already shown keeps its place, even once it's no longer found.
+    found, missing = find_them()
+
+    def undecided(packages):
+        return {
+            n: v
+            for n, v in packages.items()
+            if n.lower() not in lowered
+            and n not in skip
+            and n not in accepted
+            and n not in dismissed
+        }
+
+    candidates = undecided(found)
+    # With a source missing, its packages are no longer found: those shown stay.
+    kept = undecided(entries(current and current["body"])) if missing else {}
     new = set(candidates) - shown
     log(
         f"{team.list}: candidates issue: {len(accepted)} ticked to add, "
         f"{len(dismissed)} left out, {len(candidates)} to review ({len(new)} new)"
     )
-    body = render(team, candidates, accepted, dismissed)
+    body = render(team, candidates, accepted, dismissed, kept, missing)
     where = f"{config.HOME}#{current['number']}" if current else None
     if not current and not candidates:
         return {}  # no issue, and nothing to open one for

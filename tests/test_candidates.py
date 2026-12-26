@@ -27,7 +27,7 @@ def issue_with(*lines, accepted=(), dismissed=()):
     return {"number": 5, "body": body}
 
 
-def review(github, suggest, listed=(), rejected=(), apply=True):
+def review(github, suggest, listed=(), rejected=(), apply=True, missing=()):
     lines = []
     ticked = candidates.review(
         github,
@@ -37,7 +37,7 @@ def review(github, suggest, listed=(), rejected=(), apply=True):
         rejected=set(rejected),
         apply=apply,
         log=lines.append,
-        find_them=lambda: suggest,
+        find_them=lambda: (suggest, list(missing)),
     )
     return ticked, lines
 
@@ -142,6 +142,26 @@ class Review(unittest.TestCase):
         self.assertFalse([c for c in github.calls if c[0] == "PATCH"])
         self.assertTrue(any("changed while this ran" in line for line in lines))
 
+    def test_a_missing_source_keeps_what_is_shown(self):
+        github = FakeGitHub()
+        review(github, found("a", "b", "c", "d", "e"))
+        github.here[0]["body"] = body(github).replace("- [ ] `c`", "- [x] `c`")
+        before = candidates.entries(body(github))
+        ticked, _ = review(
+            github, found("a", "new"), listed=["d"], missing=["osgameclones.com"]
+        )
+        self.assertEqual(set(ticked), {"c"})
+        after = candidates.entries(body(github))
+        self.assertEqual(sorted(after), ["a", "b", "e", "new"])
+        self.assertEqual(after["b"], before["b"])
+        self.assertIn(
+            "Couldn't be read in the last run: osgameclones.com", body(github)
+        )
+        # Read again the next day: only what's found, and no notice.
+        review(github, found("a"))
+        self.assertEqual(sorted(candidates.entries(body(github))), ["a"])
+        self.assertNotIn("Couldn't be read", body(github))
+
     def test_a_dry_run_writes_nothing(self):
         github = FakeGitHub()
         review(github, found("newgame"), apply=False)
@@ -164,7 +184,7 @@ class Proposal(unittest.TestCase):
             apply=True,
             exists=set,
             categorized=set,
-            suggest=dict,
+            suggest=lambda: ({}, []),
             log=lambda *_: None,
         )
         self.assertEqual(result, {"newgame": 9, "solitaire": ISSUE})
@@ -253,7 +273,8 @@ class Signals(unittest.TestCase):
             games=lambda _: [game],
             info=lambda _rev, names, _exists: {n: {"d": "x", "h": ""} for n in names},
         ):
-            found = candidates.find(github, team, "rev", "/nixpkgs", set)
+            found, missing = candidates.find(github, team, "rev", "/nixpkgs", set)
+        self.assertEqual(missing, [])
         self.assertEqual(
             found["rotp"]["why"],
             "named in NixOS/nixpkgs#2 (labelled); its description says “game”; "
@@ -268,6 +289,40 @@ class Signals(unittest.TestCase):
             candidates.labelled(github, TEAM.label),
             {"newgame": [2, 1], "other": [1]},
         )
+
+    def test_a_source_that_fails_does_not_stop_the_others(self):
+        def fails(*_):
+            raise Unavailable("down", 503)
+
+        def changed(*_):
+            raise KeyError("data")
+
+        def info(_rev, names, _exists):
+            return {n: {"d": "x", "h": ""} for n in names}
+
+        sources = {
+            "labelled": ("GitHub's labelled PRs", {"pr": [1]}),
+            "channel": ("nixos-unstable's index", {"word": {"description": "Game"}}),
+            "games": ("osgameclones.com", []),
+            "catalogued": ("nixsoftware.org", {"catalog"}),
+        }
+        every = {"pr", "word", "catalog"}
+        gone = {"labelled": "pr", "channel": "word", "catalogued": "catalog"}
+        for broken, (said, _) in sources.items():
+            for failure in (fails, changed):
+                fakes = {n: mock.Mock(return_value=v) for n, (_, v) in sources.items()}
+                fakes |= {broken: failure, "info": info, "source_repos": lambda _: {}}
+                lines = []
+                with (
+                    self.subTest(broken=broken, failure=failure.__name__),
+                    mock.patch.multiple(candidates, **fakes),
+                ):
+                    found, missing = candidates.find(
+                        None, TEAM, "rev", "/nixpkgs", set, lines.append
+                    )
+                    self.assertEqual(set(found), every - {gone.get(broken)})
+                    self.assertEqual(missing, [said])
+                    self.assertTrue(lines[0].startswith(f"::warning::{said}"))
 
 
 class Clones(unittest.TestCase):

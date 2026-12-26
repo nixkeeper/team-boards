@@ -67,6 +67,10 @@ its list, [`package-lists/gaming.nix`](https://github.com/nixkeeper/nixkeeper/bl
     until that's merged;
   - **"not for the list"** leaves it out for good.
 
+  A source that can't be read is left out for the day: the run goes on
+  with the others, the issue says which one, and the packages already there
+  stay.
+
   Decided packages leave the checklist (what was decided stays in the
   issue, hidden), and new ones join it. Ticking needs write access to this
   repository.
