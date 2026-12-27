@@ -9,8 +9,12 @@ import urllib.request
 API = "https://api.github.com"
 USER_AGENT = "nixkeeper-team-boards (+https://github.com/nixkeeper/team-boards)"
 TIMEOUT = 60
-# Tries for a request GitHub answers with a server error.
-TRIES = 3
+# Seconds before each retry of a request GitHub answers with a server error.
+RETRY_DELAYS = (10, 20)
+# The same for files on GitHub's raw file server (the lists and digests), tried
+# for about four minutes: it can answer 503 for a while (2026-12-27).
+RAW_HOST = "raw.githubusercontent.com"
+RAW_RETRY_DELAYS = (5, 15, 30, 60, 120)
 # How GitHub's GraphQL API says it failed on its side, in a 200 answer:
 # "Something went wrong while executing your query on <time>. ...".
 TRANSIENT = "Something went wrong while executing your query"
@@ -40,7 +44,8 @@ class GitHub:
         """Send a request and return its answer, as JSON (None when empty)
         or, with as_bytes, as it came.
 
-        A server error is tried again, up to TRIES times.
+        A server error is tried again, after RETRY_DELAYS (RAW_RETRY_DELAYS
+        for a file on RAW_HOST).
 
         Raises:
             Unavailable: It failed.
@@ -56,7 +61,9 @@ class GitHub:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
         host = urllib.parse.urlsplit(url).netloc
-        for attempt in range(1, TRIES + 1):
+        delays = RAW_RETRY_DELAYS if host == RAW_HOST else RETRY_DELAYS
+        # None: the last try, which returns or raises.
+        for delay in (*delays, None):  # pragma: no branch
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
                 with self.opener(req, timeout=TIMEOUT) as resp:
@@ -64,13 +71,13 @@ class GitHub:
                 break
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:300]
-                if e.code >= 500 and attempt < TRIES:
-                    self.sleep(10 * attempt)
+                if e.code >= 500 and delay is not None:
+                    self.sleep(delay)
                     continue
                 raise Unavailable(f"{host}: {e.code} {detail}", e.code) from e
             except (urllib.error.URLError, OSError) as e:
-                if attempt < TRIES:
-                    self.sleep(10 * attempt)
+                if delay is not None:
+                    self.sleep(delay)
                     continue
                 raise Unavailable(f"{host}: {getattr(e, 'reason', e)}") from e
         if as_bytes:
@@ -99,21 +106,22 @@ class GitHub:
     def graphql(self, query, variables=None):
         """Run a GraphQL query or mutation and return its data.
 
-        An answer with only GitHub's own failures is tried again, up to TRIES
-        times: the board's mutations (adding an item, setting its Status)
+        An answer with only GitHub's own failures is tried again, after
+        RETRY_DELAYS: the board's mutations (adding an item, setting its Status)
         give the same result when repeated.
 
         Raises:
             Unavailable: It failed, or GitHub answered with errors.
         """
         body = {"query": query, "variables": variables or {}}
-        for attempt in range(1, TRIES + 1):
+        # None: the last try, which returns or raises.
+        for delay in (*RETRY_DELAYS, None):  # pragma: no branch
             answer = self._request("POST", API + "/graphql", body)
             errors = answer.get("errors")
             if not errors:
                 return answer["data"]
             messages = "; ".join(e.get("message", "?") for e in errors)
             transient = all(TRANSIENT in e.get("message", "") for e in errors)
-            if not transient or attempt == TRIES:
+            if not transient or delay is None:
                 raise Unavailable(f"GraphQL: {messages}")
-            self.sleep(10 * attempt)
+            self.sleep(delay)
