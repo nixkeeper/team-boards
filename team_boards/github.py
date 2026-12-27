@@ -62,7 +62,8 @@ class GitHub:
             headers["Content-Type"] = "application/json"
         host = urllib.parse.urlsplit(url).netloc
         delays = RAW_RETRY_DELAYS if host == RAW_HOST else RETRY_DELAYS
-        for delay in (*delays, None):  # None: the last try
+        # None: the last try, which returns or raises.
+        for delay in (*delays, None):  # pragma: no branch
             req = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
                 with self.opener(req, timeout=TIMEOUT) as resp:
@@ -113,7 +114,8 @@ class GitHub:
             Unavailable: It failed, or GitHub answered with errors.
         """
         body = {"query": query, "variables": variables or {}}
-        for delay in (*RETRY_DELAYS, None):  # None: the last try
+        # None: the last try, which returns or raises.
+        for delay in (*RETRY_DELAYS, None):  # pragma: no branch
             answer = self._request("POST", API + "/graphql", body)
             errors = answer.get("errors")
             if not errors:
